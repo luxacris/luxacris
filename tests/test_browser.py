@@ -35,7 +35,8 @@ def test_untrusted_sources_rejected(url):
     {"action": "run", "command": "quit"}, {"action": "pause", "video": "aqz-KE-bpKQ", "value": "yes"},
     {"action": "seek", "video": "aqz-KE-bpKQ", "value": math.nan},
     {"action": "speed", "video": "aqz-KE-bpKQ", "value": 50},
-    {"action": "seek", "video": "aqz-KE-bpKQ", "value": True}])
+    {"action": "seek", "video": "aqz-KE-bpKQ", "value": True},
+    {"action": "seekBy", "video": "aqz-KE-bpKQ", "value": math.inf}])
 def test_restricted_control_protocol(message):
     with pytest.raises(ValueError):
         validate(message)
@@ -1220,6 +1221,22 @@ def test_only_an_explicit_open_restores_a_minimized_window(bridge, monkeypatch, 
     bridge.handle({'action': 'open', 'url': 'https://youtu.be/Ab3_dE5-gH7', 'mode': 'detached', **source})
     assert shown == ([] if follow else ['showNormal']) + [('open', {'start_position': 0, 'start_paused': False,
                                                                     'viewing': (None, 0), 'audio': None})]
+
+
+def test_a_page_step_adds_to_where_the_viewer_is_going(bridge, monkeypatch):
+    """The page's arrows, J and L come as steps (seekBy, seconds): the player adds each to its own target, which a key
+    it ran (Home here) moved before the page's next status; the reply holds that target, and the video bounds it."""
+    w = bridge.window
+    w.loaded, w.position, w.duration = True, 40.0, 600.0
+    sent = []
+    monkeypatch.setattr(w.backend, 'command', lambda *args: sent.append(args) or len(sent))
+    bridge.handle({'action': 'key', 'video': 'aqz-KE-bpKQ', 'value': 'start_over'})
+    reply = bridge.handle({'action': 'seekBy', 'video': 'aqz-KE-bpKQ', 'value': 5})
+    assert reply['position'] == 5.0 and reply['seeking'] is True and w.shown_position() == 5.0
+    assert reply['steps'] is True       # the page sends steps as steps only to a player that says so
+    assert bridge.handle({'action': 'seekBy', 'video': 'aqz-KE-bpKQ', 'value': 5})['position'] == 10.0
+    assert bridge.handle({'action': 'seekBy', 'video': 'aqz-KE-bpKQ', 'value': -20})['position'] == 0.0
+    assert [args for args in sent if args[0] == 'seek'] == [('seek', 0.0, 'absolute+exact')]
 
 
 def test_page_clock_holds_a_seek_target_and_stops_while_buffering(bridge, monkeypatch):

@@ -181,7 +181,15 @@ size, format and options.
 - `native_host.py`.
 - `attached_overlay.py`: video aligned with a browser tab: in Edge and Chrome with the tab's renderer window,
   in Firefox, which draws all its tabs in one window, with the place on the screen the page gives
-  (`overlay.js`, `mozInnerScreenX/Y`), checked against that window and kept relative to it.
+  (`overlay.js`, `mozInnerScreenX/Y`), checked against that window and kept relative to it. The page's last
+  report of each recent size of its area is kept (`KEPT_SIZES`; Firefox: the place, for each client size): the
+  window back at one of those sizes (out of full screen) places the picture by that report until the page's next,
+  only where the page's last report shows the page as it was: the same video's title, the same zoom and, where both
+  give one, the same scroll (`same_page`; the page gives none in full screen, where YouTube scrolls as it will).
+  In Edge and Chrome a report from before the window's last move or resize that fits no renderer, at a size with no
+  report kept, waits for the page's next (`WAITING`): the playing picture stays as it is while it lies within the
+  page's area (the page's renderer as it is now). Firefox has no window of the page's area to wait by: at a size
+  with no place kept (into full screen) it hides until the page's report.
 - `signin.py`: the opt-in YouTube sign-in.
 - `storyboards.py`, `chapters.py`, `subtitles.py`.
 - The extension itself is in `edge-extension/`; its picture processing on other sites is in

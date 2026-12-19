@@ -96,9 +96,15 @@ viewing history and files of your own in the folder stay.
 
 Firefox can update the signed extension when the release publishes its update file. You can also add
 the newer signed XPI using **Install Add-on From File…**. In Edge and Chrome, open
-`edge://extensions` or `chrome://extensions`, click **Reload** on its
-card and refresh YouTube. An extension added through Developer mode does not update by itself: until
-you reload it (or restart the browser), the browser runs its old code. The extension's menu says so:
+`edge://extensions` or `chrome://extensions`, turn on **Developer mode** if it is off, click **Reload**
+on its card, then refresh each YouTube tab that was open: a tab from before the reload keeps the old
+page, which no longer reaches the extension. An extension added through Developer mode does not
+update by itself: until you reload it, the browser runs its old code. A restart of the browser brings
+the new pages but can keep the extension's earlier background. When a page then asks for something
+that earlier background does not know, the note over the video says
+`This extension is older than the version in its folder: click Reload on its card in the browser's
+extensions page, then refresh YouTube.` (the pages of 1.1.0 said `Unknown extension request.` there).
+The extension's menu says so:
 `This extension (<its version>) is older than the desktop player (<version>): click Reload on its card
 in the browser's extensions page, then refresh YouTube.` The menu runs the files in the folder, so for
 the folder Browser setup shows it says this from the first update on; over an extension of 1.0.1, which

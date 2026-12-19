@@ -160,8 +160,8 @@ def validate(message):
                 raise ValueError("Expected a browser process id.")
             opened["browser"] = browser
         return {**opened, **identity(message, 'signer'), **identity(message, 'playId')}
-    if action not in ("pause", "seek", "speed", "picture", "preview", "quality", "signin", "subtitle", "audio", "volume",
-                      "mute", "compare",
+    if action not in ("pause", "seek", "seekBy", "speed", "picture", "preview", "quality", "signin", "subtitle", "audio",
+                      "volume", "mute", "compare",
                       "fullscreen", "release", "mode", "overlay", "subtitleDelay", "subtitleStyle", "subtitleText",
                       "secondSubtitles", "subtitleMode", "info", "display",
                       "key", "preset",
@@ -242,7 +242,9 @@ def validate(message):
                 raise ValueError("Expected a subtitle track ID.")
             value = int(value)
     else:
-        bounds = {"seek": (0, 604800), "speed": (0.25, 4), "volume": (0, 100), "subtitleDelay": (-60, 60)}
+        # seekBy: a step, in seconds (signed), the player adds to where the viewer is going (seek_relative)
+        bounds = {"seek": (0, 604800), "seekBy": (-604800, 604800), "speed": (0.25, 4), "volume": (0, 100),
+                  "subtitleDelay": (-60, 60)}
         value = number(value, *bounds[action])
     # The volume, mute or speed a key left in the page, changed or not (YouTube's own Up, Down and M, the page's < and
     # >): the player says it on the picture as its own key's (BrowserBridge); one set with the mouse it does not.
@@ -539,8 +541,13 @@ def validate_frame(frame):
     screen = frame.get('screen')
     if screen is not None and not isinstance(screen, dict):
         raise ValueError('Expected the page\'s place on the screen.')
+    # The page's scroll outside full screen (attached_overlay.same_page); none from an earlier page.
+    scroll = frame.get('scroll')
+    if scroll is not None and (not isinstance(scroll, list) or len(scroll) != 2):
+        raise ValueError('Expected the page\'s scroll.')
     return {'visible': True, 'title': title, 'windowToken': token, 'focused': focused,
             'dpr': number(frame.get('dpr'), .25, 8),
             'width': number(frame.get('width'), 1, 32768), 'height': number(frame.get('height'), 1, 32768),
             'rect': rect(frame.get('rect')), 'holes': [rect(hole) for hole in holes],
-            **({'screen': {key: number(screen.get(key), -131072, 131072) for key in ('x', 'y')}} if screen is not None else {})}
+            **({'screen': {key: number(screen.get(key), -131072, 131072) for key in ('x', 'y')}} if screen is not None else {}),
+            **({'scroll': [number(value, -16777216, 16777216) for value in scroll]} if scroll is not None else {})}

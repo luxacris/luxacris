@@ -2196,6 +2196,9 @@ os._exit(17)
     assert browser.preparation is None
     browser.request_pause()
     browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    browser._prepare_decide()
+    assert browser.preparation is None              # a paused video is playback too
+    browser._event({'event': 'end-file', 'reason': 'error'})       # mpv drops the file: no video is loaded
     assert browser._prepare_timer.isActive()
     browser._prepare_decide()
     assert not browser.video_covered and browser.preparation.calibrations == []
@@ -2203,34 +2206,31 @@ os._exit(17)
     assert browser._prepare_record.data['fingerprint'] == current
 
 
-def test_browser_withdraws_preparation_on_play_and_only_resumes_on_a_viewer_pause(browser):
-    browser.loaded = True
+def test_browser_withdraws_preparation_on_an_open_and_resumes_only_with_no_video_loaded(browser):
     browser.enable_preparation()
     renderer_known(browser)
-    assert browser.preparation is None
-    pause = {'event': 'property-change', 'name': 'pause', 'data': True}
-    browser.set_playback_pause(True, for_switch=True)
-    browser.browser_refresh.held = True
-    browser._event(pause)
-    assert not browser._prepare_timer.isActive()
-    browser.browser_refresh.held = False
-    browser.request_pause()
-    browser._event(pause)
-    assert browser._prepare_timer.isActive()
-    browser._prepare_decide()
     settle()
     prep = browser.preparation
     lane, job = next(iter(prep.running.items()))
-    browser.unpause()
+    browser.url.setText('https://www.youtube.com/watch?v=abcdefghijk')
+    browser.open_source()
     assert browser.preparation is None and not prep.running and lane.retired
     other = gpu_prepare.Lock(browser.rca_warmup.cache)
     assert other.acquire()
     other.release()
-    browser._event(dict(pause, data=False))
-    settle()
-    assert not prep.running
+    browser._event({'event': 'file-loaded'})
+    browser._event({'event': 'playback-restart'})
+    pause = {'event': 'property-change', 'name': 'pause', 'data': True}
+    browser.set_playback_pause(True, for_switch=True)      # the display's hold, then the viewer's pause
+    browser.browser_refresh.held = True
+    browser._event(pause)
+    browser.browser_refresh.held = False
     browser.request_pause()
     browser._event(pause)
+    browser._prepare_decide()
+    settle()
+    assert browser.preparation is None and not prep.running and not browser._prepare_timer.isActive()
+    browser._event({'event': 'end-file', 'reason': 'error'})       # mpv drops the file: no video is loaded
     settle()
     if browser.preparation is None:
         browser._prepare_decide()
@@ -2246,19 +2246,22 @@ def test_browser_withdraws_preparation_on_play_and_only_resumes_on_a_viewer_paus
 
 def test_browser_retries_the_matrix_check_interrupted_by_playback(browser, checking):
     from luxacris import matrix_check
-    browser.loaded = True
-    browser.set_load_pause(True)
     browser.enable_preparation()
     renderer_known(browser, 'winvk')
     first = browser._matrix_runner
     assert first.started and browser.preparation is None
-    browser.unpause()
+    browser.set_load_pause(True)            # a paused hand-over
+    browser.url.setText('https://www.youtube.com/watch?v=abcdefghijk')
+    browser.open_source()
     assert first.cancelled
-    browser._event({'event': 'property-change', 'name': 'pause', 'data': False})
     first.finish(matrix_check.Verdict(matrix_check.UNKNOWN, matrix_check.CANCELLED))
     assert browser._matrix_runner is None and browser.preparation is None
-    browser.request_pause()
+    browser._event({'event': 'file-loaded'})
     browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    browser._event({'event': 'playback-restart'})
+    browser._prepare_decide()
+    assert len(FakeRunner.made) == 1            # a paused video is playback too
+    browser._event({'event': 'end-file', 'reason': 'error'})       # mpv drops the file: no video is loaded
     browser._prepare_decide()
     assert len(FakeRunner.made) == 2 and browser._matrix_runner.started
     browser._matrix_runner.finish(matrix_check.Verdict(matrix_check.OK, '', CHECKED))
@@ -2321,17 +2324,26 @@ def test_missing_record_keeps_a_known_failure_only_for_the_current_gpu(browser, 
 @pytest.mark.parametrize('paused_peer', [False, True])
 def test_video_in_either_player_excludes_the_other_players_work(window, browser, checking, tmp_path,
                                                                  watching_local, paused_peer):
+    """A video loaded in either player, playing or paused, holds off the other player's work and its own."""
     from test_local_player import load
+    from luxacris import matrix_check
     watching, waiting = (window, browser) if watching_local else (browser, window)
-    if watching_local:
-        clip = tmp_path / 'video.mkv'
-        clip.touch()
-        load(watching, watching.fake, clip)
-    else:
-        watching.url.setText('https://www.youtube.com/watch?v=abcdefghijk')
-        watching.open_source()
-        watching._event({'event': 'file-loaded'})
-    watching._event({"event": "playback-restart"})
+    clip = tmp_path / 'video.mkv'
+    clip.touch()
+    def watch():
+        if watching_local:
+            load(watching, watching.fake, clip)
+        else:
+            watching.url.setText('https://www.youtube.com/watch?v=abcdefghijk')
+            watching.open_source()
+            watching._event({'event': 'file-loaded'})
+        watching._event({"event": "playback-restart"})
+    def gone():
+        if watching_local:
+            watching.close_file()
+        else:
+            watching._event({'event': 'end-file', 'reason': 'error'})       # mpv drops the file
+    watch()
     assert watching.loaded and not watching.paused
     if paused_peer:
         waiting.loaded = True
@@ -2340,26 +2352,22 @@ def test_video_in_either_player_excludes_the_other_players_work(window, browser,
     renderer_known(waiting, 'winvk')
     settle()
     assert waiting.preparation is None and not FakeRunner.made
-    if waiting is window and paused_peer:
-        assert not waiting._can_prepare_here()
-        watching.request_pause()
-        watching._event({'event': 'property-change', 'name': 'pause', 'data': True})
-        waiting._prepare_decide()
-        assert not FakeRunner.made
-        return
     watching.request_pause()
     watching._event({'event': 'property-change', 'name': 'pause', 'data': True})
     waiting._prepare_decide()
+    assert not FakeRunner.made
+    gone()
+    waiting._prepare_decide()
+    if paused_peer:
+        assert not waiting._can_prepare_here() and not FakeRunner.made
+        return
     runner, = FakeRunner.made
     assert runner.started
-    watching.unpause()
+    watch()
     assert runner.cancelled and waiting._matrix_runner is None
-    from luxacris import matrix_check
     runner.finish(matrix_check.Verdict(matrix_check.DIFFERS, 'interrupted', {}, 'restore'))
     assert waiting._matrix_store().row(checking.gpu) is None
-    watching._event({'event': 'property-change', 'name': 'pause', 'data': False})
-    watching.request_pause()
-    watching._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    gone()
     waiting._prepare_decide()
     assert len(FakeRunner.made) == 2 and waiting._matrix_runner.started
 
@@ -2419,16 +2427,20 @@ def test_local_screen_stays_settled_when_fit_replaces_a_reading(window, monkeypa
 
 @pytest.mark.parametrize('action', ['keyboard', 'return', 'load'])
 def test_browser_stops_the_worker_before_sending_play_or_returning(browser, monkeypatch, action):
-    browser.loaded = True
-    browser.set_load_pause(True)
+    """The worker runs with no video loaded, and an open or the return to the page stops it before its command;
+    a paused video has none, so Play is sent at once."""
+    if action == 'keyboard':
+        browser.loaded = True
+        browser.set_load_pause(True)
     browser.enable_preparation()
     renderer_known(browser)
     settle()
-    lane = next(iter(browser.preparation.running))
+    lane = next(iter(browser.preparation.running), None) if browser.preparation else None
+    assert (lane is None) == (action == 'keyboard')
     observed = []
     def sent(*args):
         if args[:2] == ('cycle', 'pause') or args[0] == 'loadfile':
-            observed.append(lane.retired)
+            observed.append(lane is None or lane.retired)
     monkeypatch.setattr(browser.backend, 'command', sent)
     if action == 'keyboard':
         browser.toggle_pause()
@@ -2461,6 +2473,67 @@ def test_a_busy_player_never_dispatches_a_preparation(browser, monkeypatch, stat
     assert not browser.preparation_may_run() and browser.preparation is None
     if state == 'bridge':
         del browser.browser_bridge
+
+
+@pytest.mark.parametrize('moment', ['pause', 'buffering', 'paused seek', 'paused quality change',
+                                    'paused hand-over', 'end'])
+def test_a_loaded_video_holds_the_gpu_at_every_moment_it_does_not_play(browser, checking, moment):
+    """The matrix cores' check, the preparation and a peer's renderer wait while a video is loaded, whatever
+    it shows, and start once mpv drops it."""
+    from luxacris.browser_bridge import BrowserBridge
+    pause = {'event': 'property-change', 'name': 'pause', 'data': True}
+    bridge = browser.browser_bridge = BrowserBridge(browser, name=f'luxacris-moment-{id(browser)}')
+    bridge.handle({'action': 'open', 'url': 'https://youtu.be/abcdefghijk', 'paused': moment == 'paused hand-over',
+                   'mode': 'attached'})
+    browser._event({'event': 'file-loaded'})
+    browser._event({'event': 'playback-restart'})
+    if moment.startswith('paused') or moment == 'pause':
+        browser.request_pause()
+        browser._event(pause)
+    if moment == 'buffering':
+        browser._event({'event': 'property-change', 'name': 'paused-for-cache', 'data': True})
+    elif moment == 'paused seek':
+        browser.seek_to(12.0)
+        browser._event({'event': 'playback-restart'})
+    elif moment == 'paused quality change':
+        browser._quality_changed()
+        browser._event({'event': 'file-loaded'})
+        browser._event(pause)
+        browser._event({'event': 'playback-restart'})
+    elif moment == 'end':
+        browser._event({'event': 'property-change', 'name': 'eof-reached', 'data': True})
+        browser._event(pause)
+    browser.enable_preparation()
+    renderer_known(browser, 'winvk')
+    settle()
+    peer = gpu_prepare.Playback(browser.rca_warmup.cache)
+    assert browser.loaded and not FakeRunner.made and browser.preparation is None and not peer.start_renderer()
+    browser._event({'event': 'end-file', 'reason': 'error'})       # mpv drops the file: no video is loaded
+    browser._prepare_decide()
+    runner, = FakeRunner.made
+    assert runner.started
+
+
+@pytest.mark.parametrize('moment', ['pause', 'paused open'])
+def test_an_option_turned_on_in_a_pause_compiles_in_the_pause(browser, moment):
+    """The video's own warm-ups (the programs of an option the viewer turns on, not yet compiled for this GPU) are
+    admitted while its video is loaded, paused or not (the viewer's pause; a video opened paused, also before mpv says
+    so), beside it: they hold no announcement, so its Play waits for none of them. The background preparation still
+    waits for no video loaded."""
+    from luxacris.browser_bridge import BrowserBridge
+    bridge = browser.browser_bridge = BrowserBridge(browser, name=f'luxacris-option-{id(browser)}')
+    bridge.handle({'action': 'open', 'url': 'https://youtu.be/abcdefghijk', 'paused': moment == 'paused open',
+                   'mode': 'attached'})
+    browser._event({'event': 'file-loaded'})       # a paused open: before mpv's pause notification
+    if moment == 'pause':
+        browser._event({'event': 'playback-restart'})
+        browser.request_pause()
+        browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
+
+    class Worker(QObject):
+        released = Signal()
+    assert browser._admit_warmup(Worker())
+    assert not browser._running_renderers and not browser.preparation_may_run()
 
 
 def test_a_lock_wait_does_not_spend_the_next_renderer_deadline(window):
@@ -2593,6 +2666,9 @@ def test_a_calibration_interrupted_by_the_other_player_is_still_owed(window, bro
     browser.request_pause()
     browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
     window._prepare_decide()
+    assert not window.calibrating()             # the other player's paused video is playback too
+    browser.park()                              # back to the page
+    window._prepare_decide()
     assert window.calibrating() and window.preparation.calibrating == prepare_screen.CALIBRATIONS[0]
 
 
@@ -2635,22 +2711,24 @@ def test_idle_shader_warmups_obey_playback_and_keep_the_selected_job(window, bro
     warm = browser.rca_warmup
     job = item('test').job
     warm.queue = [job]
-    browser.loaded = True
-    browser.set_load_pause(True)
     window.loaded = True
     window.unpause()
     assert not warm.admit()
     window.request_pause()
     window._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    assert not warm.admit()                     # the other player's paused video is playback too
+    window.close_file()
     worker = FakeLane()
     assert warm.admit(worker)
     warm.queue = []
     warm.current = job
     warm.urgent['restore'] = job
+    window.loaded = True
     window.unpause()
     assert warm.current is None and warm.queue == [job] and warm.urgent == {'restore': job}
     assert not warm.admit()
     # This window now needs the option for its own playing video.
+    browser.loaded = True
     browser.unpause()
     browser._event({'event': 'property-change', 'name': 'pause', 'data': False})
     assert warm.admit()
@@ -2670,19 +2748,6 @@ def test_a_busy_gpu_keeps_a_queued_warmup_from_launching(tmp_path, monkeypatch):
     warm.playback_retry.timeout.emit()
     assert checked == [job] and warm.queue == []
     warm.stop()
-
-
-def test_a_paused_open_cannot_warm_as_a_playing_video_before_its_pause_event(browser):
-    peer = gpu_prepare.Playback(browser.rca_warmup.cache)
-    assert peer.announce()
-    try:
-        browser.loaded = True
-        browser.set_load_pause(True)
-        browser.paused = False          # file-loaded came before mpv's pause notification
-        browser._update_awake()
-        assert not browser.rca_warmup.admit()
-    finally:
-        peer.paused()
 
 
 @pytest.mark.parametrize('source', ['bridge', 'file'])
@@ -2737,7 +2802,7 @@ def test_closing_a_local_file_keeps_its_announcement_until_mpv_is_idle(window, b
     assert browser.preparation is not None
 
 
-def test_a_paused_seek_waits_for_the_peer_and_releases_after_its_frame(window, browser):
+def test_a_paused_seek_waits_for_the_peer_and_keeps_the_video_announced_after_its_frame(window, browser):
     browser.loaded = True
     browser.set_load_pause(True)
     browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
@@ -2756,18 +2821,18 @@ def test_a_paused_seek_waits_for_the_peer_and_releases_after_its_frame(window, b
     browser._event({'event': 'seek'})
     assert not peer.start_renderer()
     browser._event({'event': 'playback-restart'})
-    assert peer.start_renderer()
-    peer.end()
+    assert not peer.start_renderer() and browser._playback.phase == 'playing'   # a paused video is playback too
 
 
-def test_an_explicit_pause_during_a_display_hold_needs_no_second_mpv_event(browser):
+def test_neither_a_display_hold_nor_the_viewers_pause_ends_the_announcement(browser):
     browser.loaded = True
     browser.unpause()
     browser.set_playback_pause(True, for_switch=True)
     browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
     assert browser._playback.playing is not None
     browser.request_pause()
-    assert browser._playback.playing is None
+    browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    assert browser._playback.playing is not None
 
 
 @pytest.mark.parametrize('action', ['play', 'open'])
@@ -2969,10 +3034,10 @@ def paused_at(browser, seconds):
 
 
 @pytest.mark.parametrize('second', ['seek', 'back step'])
-def test_playback_keeps_the_renderer_until_the_viewers_moves_have_ended(browser, window, second):
+def test_playback_keeps_the_renderer_through_the_viewers_moves_and_after(browser, window, second):
     """Paused, a seek and then another seek or a back step: mpv runs them one after the other (their owner,
-    PlayerWindow.seek_toward) and playback keeps the renderer until the last has ended, refused or not; a late answer
-    of the first is no answer of the second."""
+    PlayerWindow.seek_toward), the session seeks until the last has ended, refused or not, and the paused video keeps
+    the renderer then too; a late answer of the first is no answer of the second."""
     paused_at(browser, 0.0)
     browser.seek_to(1.0)
     first = browser._moves[0].request
@@ -2985,16 +3050,16 @@ def test_playback_keeps_the_renderer_until_the_viewers_moves_have_ended(browser,
     peer = gpu_prepare.Playback(browser.rca_warmup.cache)
     assert cmd in window.fake.calls and not peer.start_renderer()
     browser._event({'request_id': first, 'error': 'invalid parameter'})
-    assert not peer.start_renderer()
+    assert not peer.start_renderer() and browser._playback.phase == 'seeking'
     browser._event({'request_id': browser._moves[0].request, 'error': 'invalid parameter'})
-    assert peer.start_renderer()
-    peer.end()
+    assert not browser.seek_pending() and browser._playback.phase == 'playing'
+    assert not peer.start_renderer()        # a paused video is playback too
 
 
-def test_a_forward_frame_step_keeps_the_renderer_until_mpv_answers_and_the_seek_after_it_follows(browser, window):
+def test_a_forward_frame_step_ends_at_mpvs_answer_and_the_seek_after_it_follows(browser, window):
     """mpv's forward frame step plays one frame and pauses again, with no playback-restart, and promises neither (at
-    the end it changes nothing): the step keeps the renderer until mpv's answer only, and a seek asked after it goes
-    then."""
+    the end it changes nothing): the step ends at mpv's answer only, and a seek asked after it goes then; the paused
+    video keeps the renderer throughout."""
     paused_at(browser, 10.0)
     peer = gpu_prepare.Playback(browser.rca_warmup.cache)
     browser.frame_step(True)
@@ -3003,17 +3068,15 @@ def test_a_forward_frame_step_keeps_the_renderer_until_mpv_answers_and_the_seek_
     assert ('frame-step',) in window.fake.calls and ('seek', 2.0, 'absolute+exact') not in window.fake.calls
     assert not peer.start_renderer()
     browser._event({'request_id': step, 'error': 'success'})
-    assert ('seek', 2.0, 'absolute+exact') in window.fake.calls and not peer.start_renderer()
+    assert ('seek', 2.0, 'absolute+exact') in window.fake.calls and browser._playback.phase == 'seeking'
     browser._event({'request_id': browser._moves[0].request, 'error': 'success'})
     browser._event({'event': 'seek'})
     browser._event({'event': 'playback-restart'})
-    assert peer.start_renderer()
-    peer.end()
+    assert not browser.seek_pending() and browser._playback.phase == 'playing'
     browser.frame_step(True)
     browser._event({'request_id': browser._moves[0].request, 'error': 'success'})    # and nothing more
-    peer = gpu_prepare.Playback(browser.rca_warmup.cache)
-    assert not browser.seek_pending() and peer.start_renderer()
-    peer.end()
+    assert not browser.seek_pending() and browser._playback.phase == 'playing'
+    assert not peer.start_renderer()        # a paused video is playback too
 
 
 def test_a_park_ends_the_viewers_seek_held_for_the_renderer(browser, window):
@@ -3042,23 +3105,26 @@ def test_replacing_a_load_waits_for_the_new_files_frame(browser):
     browser.backend.command('loadfile', 'new')
     browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
     browser._event({'event': 'playback-restart'})
-    assert browser._playback.playing is not None
+    assert browser._playback.phase == 'opening' and browser._playback.frame_request is not None
     browser._event({'event': 'file-loaded'})
     browser._event({'event': 'playback-restart'})
-    assert browser._playback.playing is None
+    assert browser._playback.phase == 'playing' and browser._playback.frame_request is None
+    assert browser._playback.playing is not None        # paused at its first frame: playback too
 
 
 @pytest.mark.parametrize('state', ['playing', 'waiting', 'display hold'])
 def test_a_moving_release_ends_native_intent_and_park_starts_no_gpu_jobs(window, browser, state):
     from luxacris.browser_bridge import BrowserBridge
     bridge = browser.browser_bridge = BrowserBridge(browser, name=f'luxacris-park-{id(browser)}')
-    bridge.handle({'action': 'open', 'url': 'https://youtu.be/abcdefghijk', 'paused': True, 'mode': 'attached'})
-    browser._event({'event': 'file-loaded'})
-    browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
-    browser._event({'event': 'playback-restart'})
     peer = gpu_prepare.Playback(browser.rca_warmup.cache)
-    if state == 'waiting':
+    if state == 'waiting':      # before the open, which waits for it (a paused video holds a renderer off)
         assert peer.start_renderer()
+    bridge.handle({'action': 'open', 'url': 'https://youtu.be/abcdefghijk', 'paused': state != 'waiting',
+                   'mode': 'attached'})
+    if state != 'waiting':
+        browser._event({'event': 'file-loaded'})
+        browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
+        browser._event({'event': 'playback-restart'})
     try:
         bridge.handle({'action': 'pause', 'value': False, 'video': 'abcdefghijk'})
         if state == 'display hold':
@@ -3101,15 +3167,20 @@ def test_a_waiting_video_cannot_launch_its_selected_warmup(browser):
         peer.end()
 
 
-def test_a_second_pause_waits_for_a_post_resume_observation(browser):
+def test_a_second_pause_leaves_no_room_for_a_renderer_and_play_goes_at_once(browser, window):
     browser.loaded = True
     browser.set_load_pause(True)
     browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
     browser.unpause()
+    browser._event({'event': 'property-change', 'name': 'pause', 'data': False})
     browser.request_pause()
-    assert browser._playback.playing is not None
     browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
-    assert browser._playback.playing is None
+    peer = gpu_prepare.Playback(browser.rca_warmup.cache)
+    assert browser._playback.playing is not None and not peer.start_renderer()
+    sent = window.fake.calls.count(('set_property', 'pause', False))
+    browser.unpause()
+    assert window.fake.calls.count(('set_property', 'pause', False)) == sent + 1
+    assert not browser._playback.wait.isActive()
 
 
 def test_an_error_end_keeps_intent_until_mpv_confirms_idle(browser, monkeypatch):

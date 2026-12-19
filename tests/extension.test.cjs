@@ -3920,6 +3920,9 @@ test('overlay geometry clips player UI, survives focus loss, and hides a backgro
   p.w.document.querySelector('.ytp-chrome-bottom').replaceWith(bar);
   const tracker=p.w.LuxAcrisOverlay();const frame=tracker.frame(true);
   assert.equal(frame.visible,true);assert.equal(frame.rect.width,800);
+  // The page's scroll outside full screen (the player keeps a report for a size only for the page at its scroll).
+  Object.defineProperty(p.w,'scrollY',{value:300,configurable:true});
+  assert.deepEqual([...tracker.frame(true).scroll],[0,300]);
   assert.equal(frame.rect.height,380); // Fit the entire picture above controls; never crop subtitles.
   assert.ok(frame.holes.some(h=>h.y===400 && h.height===70));
   // Fullscreen keeps one picture size whether or not the controls show: visible
@@ -3927,7 +3930,7 @@ test('overlay geometry clips player UI, survives focus loss, and hides a backgro
   const player=p.w.document.querySelector('#movie_player');
   player.classList.add('luxacris-attached','ytp-fullscreen');
   const shown=tracker.frame(true);
-  assert.equal(shown.rect.height,450);
+  assert.equal(shown.rect.height,450);assert.equal(shown.scroll,null);
   assert.ok(shown.holes.some(h=>h.y===400 && h.height===70));
   player.classList.add('luxacris-controls-idle');
   const idle=tracker.frame(true);
@@ -4748,19 +4751,215 @@ test('fullscreen controls hide when idle and wake on movement, pause, or an open
   p.dom.window.close();
 });
 
-test('rapid seek dragging coalesces pending positions and sends the final position',async()=>{
-  const p=page();await settle();p.el('connect').click();await settle();
+test('a press on the seek bar seeks once, where it is released, and the bar follows the pointer meanwhile',async()=>{
+  const p=page();await settle();
+  let finish;p.setHook(msg=>msg.type==='seek'?new Promise(resolve=>finish=resolve):{ok:true,loaded:true,
+    video:'aqz-KE-bpKQ',position:42,duration:100,paused:true,speed:1});
+  p.el('connect').click();await settle();
+  const d=p.w.document,bar=d.querySelector('.luxacris-timeline'),thumb=d.querySelector('.luxacris-timeline-thumb');
+  bar.getBoundingClientRect=()=>({left:0,width:100});
+  const pointer=(type,x)=>bar.dispatchEvent(new p.w.PointerEvent(type,{clientX:x,bubbles:true,cancelable:true,
+    pointerId:1,buttons:type==='pointerup' ? 0 : 1}));
+  const seeks=()=>p.calls.filter(m=>m.type==='seek').map(m=>m.value);
+  pointer('pointerdown',10);await settle();
+  assert.equal(thumb.style.left,'10%');
+  for(let x=11;x<=80;x++) pointer('pointermove',x);
+  await settle();
+  assert.deepEqual(seeks(),[],'no seek while the button is down');
+  assert.equal(thumb.style.left,'80%');
+  pointer('pointerup',85);await settle();
+  assert.deepEqual(seeks(),[85]);assert.equal(thumb.style.left,'85%');
+  finish({ok:true});await settle();
+  // A press the browser takes back seeks nowhere and shows the player's time again.
+  pointer('pointerdown',20);pointer('pointermove',30);
+  pointer('pointercancel',30);await settle();
+  assert.deepEqual(seeks(),[85]);assert.equal(thumb.style.left,'85%');
+  p.dom.window.close();
+});
+
+test('a press on the seek bar is the pressing pointer\'s: any end but its release seeks nowhere',async()=>{
+  const p=page();await settle();
+  p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:40,duration:100,paused:true,speed:1});
+  p.el('connect').click();await settle();
+  const d=p.w.document,bar=d.querySelector('.luxacris-timeline'),thumb=d.querySelector('.luxacris-timeline-thumb');
+  bar.getBoundingClientRect=()=>({left:0,width:100});
+  const pointer=(type,x,init={},target=bar)=>target.dispatchEvent(new p.w.PointerEvent(type,{clientX:x,bubbles:true,
+    cancelable:true,pointerId:1,buttons:type==='pointerup' ? 0 : 1,...init}));
+  const seeks=()=>p.calls.filter(m=>m.type==='seek').map(m=>m.value);
+  const captured=new Set();bar.setPointerCapture=id=>captured.add(id);
+  const ends={
+    // another window took the mouse: the browser takes back the capture it gave the bar
+    capture:()=>captured.delete(1) && pointer('lostpointercapture',70),
+    blur:()=>p.w.dispatchEvent(new p.w.Event('blur')),
+    escape:()=>bar.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})),
+    // the release was lost: the next move has no button held
+    lost:()=>pointer('pointermove',90,{buttons:0},d.querySelector('#like')),
+  };
+  for(const [name,end] of Object.entries(ends)) {
+    pointer('pointerdown',20);pointer('pointermove',70);
+    assert.equal(thumb.style.left,'70%',name);
+    end();await settle();
+    assert.equal(thumb.style.left,'40%',name);
+    pointer('pointerup',70);pointer('pointerdown',95,{},d.querySelector('#like'));pointer('pointerup',95,{},d.querySelector('#like'));
+    await settle();
+    assert.deepEqual(seeks(),[],name);
+  }
+  // A second finger's release does not end the first finger's press; the first one's does.
+  pointer('pointerdown',20,{pointerType:'touch'});pointer('pointerdown',60,{pointerType:'touch',pointerId:2});
+  pointer('pointerup',80,{pointerType:'touch',pointerId:2});await settle();
+  assert.deepEqual(seeks(),[]);
+  pointer('pointerup',30,{pointerType:'touch'});await settle();
+  assert.deepEqual(seeks(),[30]);
+  // Nor does a second finger's press the browser took back.
+  pointer('pointerdown',20,{pointerType:'touch'});pointer('pointerdown',60,{pointerType:'touch',pointerId:2});
+  pointer('pointercancel',60,{pointerType:'touch',pointerId:2});pointer('pointerup',40,{pointerType:'touch'});
+  await settle();
+  assert.deepEqual(seeks(),[30,40]);
+  p.dom.window.close();
+});
+
+test('a release on the seek bar while the page navigates seeks nowhere and leaves the player\'s time on the bar',async()=>{
+  const p=page();await settle();
+  p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:40,duration:100,paused:true,speed:1});
+  p.el('connect').click();await settle();
+  const d=p.w.document,bar=d.querySelector('.luxacris-timeline'),thumb=d.querySelector('.luxacris-timeline-thumb');
+  bar.getBoundingClientRect=()=>({left:0,width:100});
+  const errors=[];p.w.addEventListener('error',event=>{errors.push(event.message);event.preventDefault();});
+  const pointer=(type,x)=>bar.dispatchEvent(new p.w.PointerEvent(type,{clientX:x,bubbles:true,cancelable:true,
+    pointerId:1,buttons:type==='pointerup' ? 0 : 1}));
+  pointer('pointerdown',20);pointer('pointermove',70);
+  d.dispatchEvent(new p.w.Event('yt-navigate-start'));
+  pointer('pointerup',70);await settle();
+  d.dispatchEvent(new p.w.Event('yt-navigate-finish'));await p.tick();await settle();
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(p.calls.filter(m=>m.type==='seek'),[]);
+  assert.equal(thumb.style.left,'40%');
+  p.dom.window.close();
+});
+
+// A press on the seek bar is its playback's: held into the next video (the page moved on and the player follows) or
+// into the same video played again, it ends with no seek, and the bar shows the new playback's time.
+test('a press on the seek bar held into another playback seeks nowhere',async()=>{
+  const p=page();await settle();
+  let now=Date.now();p.w.Date.now=()=>now;
+  const host={ok:true,loaded:true,video:'aqz-KE-bpKQ',position:40,duration:100,paused:false,speed:1};
+  p.setResponse(host);p.el('connect').click();await settle();
+  const d=p.w.document,bar=d.querySelector('.luxacris-timeline'),thumb=d.querySelector('.luxacris-timeline-thumb');
+  bar.getBoundingClientRect=()=>({left:0,width:100});
+  const pointer=(type,x)=>bar.dispatchEvent(new p.w.PointerEvent(type,{clientX:x,bubbles:true,cancelable:true,
+    pointerId:1,buttons:type==='pointerup' ? 0 : 1}));
+  const status=async reply=>{p.setResponse(reply);now+=1000;await p.tick();await settle();};
+  pointer('pointerdown',10);pointer('pointermove',60);
+  d.dispatchEvent(new p.w.Event('yt-navigate-start'));
+  p.w.history.pushState({},'',URL_B);
+  const next={...host,video:'Ab3_dE5-gH7',position:0,duration:600,paused:true};
+  p.setResponse(next);
+  d.dispatchEvent(new p.w.Event('yt-navigate-finish'));now+=1000;await p.tick();await settle();
+  assert.equal(thumb.style.left,'0%');
+  pointer('pointerup',80);await settle();
+  await status({...next,position:300,playId:'a'.repeat(32)});
+  pointer('pointerdown',10);pointer('pointermove',60);
+  await status({...next,position:60,playId:'b'.repeat(32)});
+  assert.equal(thumb.style.left,'10%');
+  pointer('pointerup',80);await settle();
+  assert.deepEqual(p.calls.filter(m=>m.type==='seek'),[]);
+  p.dom.window.close();
+});
+
+// A scrub is the primary button's, as on YouTube's own bar: another button's press and release seek nowhere.
+test('a press of another button on the seek bar seeks nowhere',async()=>{
+  const p=page();await settle();
+  p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:40,duration:100,paused:true,speed:1});
+  p.el('connect').click();await settle();
+  const bar=p.w.document.querySelector('.luxacris-timeline'),thumb=bar.querySelector('.luxacris-timeline-thumb');
+  bar.getBoundingClientRect=()=>({left:0,width:100});
+  const pointer=(type,x,init)=>bar.dispatchEvent(new p.w.PointerEvent(type,{clientX:x,bubbles:true,cancelable:true,
+    pointerId:1,...init}));
+  pointer('pointerdown',70,{button:2,buttons:2});pointer('pointermove',80,{buttons:2});
+  assert.equal(thumb.style.left,'40%');
+  pointer('pointerup',80,{button:2,buttons:0});await settle();
+  assert.deepEqual(p.calls.filter(m=>m.type==='seek'),[]);
+  p.dom.window.close();
+});
+
+test('a release where the seek bar has no width left seeks to the time the bar showed last',async()=>{
+  const p=page();await settle();
+  p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:40,duration:100,paused:true,speed:1});
+  p.el('connect').click();await settle();
   const bar=p.w.document.querySelector('.luxacris-timeline');
   bar.getBoundingClientRect=()=>({left:0,width:100});
-  let finish;p.setHook(msg=>msg.type==='seek'?new Promise(resolve=>finish=resolve):{ok:true});
-  const pointer=(type,x)=>bar.dispatchEvent(new p.w.MouseEvent(type,{clientX:x,bubbles:true,cancelable:true}));
-  pointer('pointerdown',10);await settle();
-  for(let x=11;x<=80;x++) pointer('pointermove',x);
-  pointer('pointerup',85);
-  assert.deepEqual(p.calls.filter(m=>m.type==='seek').map(m=>m.value),[10]);
-  finish({ok:true});await settle();
-  assert.deepEqual(p.calls.filter(m=>m.type==='seek').map(m=>m.value),[10,85]);
-  finish({ok:true});await settle();p.dom.window.close();
+  const pointer=(type,x)=>bar.dispatchEvent(new p.w.PointerEvent(type,{clientX:x,bubbles:true,cancelable:true,
+    pointerId:1,buttons:type==='pointerup' ? 0 : 1}));
+  pointer('pointerdown',20);pointer('pointermove',70);
+  bar.getBoundingClientRect=()=>({left:0,width:0});     // the controls folded away under the pointer
+  pointer('pointermove',5);pointer('pointerup',0);await settle();
+  assert.deepEqual(p.calls.filter(m=>m.type==='seek').map(m=>m.value),[70]);
+  p.dom.window.close();
+});
+
+test('a release on the seek bar after the video can no longer seek seeks nowhere',async()=>{
+  const p=page();await settle();
+  p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:40,duration:100,paused:true,speed:1});
+  p.el('connect').click();await settle();
+  const bar=p.w.document.querySelector('.luxacris-timeline');
+  bar.getBoundingClientRect=()=>({left:0,width:100});
+  const pointer=(type,x)=>bar.dispatchEvent(new p.w.PointerEvent(type,{clientX:x,bubbles:true,cancelable:true,
+    pointerId:1,buttons:type==='pointerup' ? 0 : 1}));
+  pointer('pointerdown',20);pointer('pointermove',70);
+  p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:40,duration:0,paused:true,speed:1});   // a live stream
+  await p.tick();await settle();
+  pointer('pointerup',70);await settle();
+  assert.deepEqual(p.calls.filter(m=>m.type==='seek'),[]);
+  p.dom.window.close();
+});
+
+// Every request the page's scripts send is one the worker of the same version knows (shared.js, CONTROLS and the
+// worker's own): a worker's 'does not know' answer then says only that the worker runs an earlier version.
+test('the worker knows every request the page sends',async()=>{
+  const sent=new Set();
+  for(const name of ['content.js','player-controls.js','seek-preview.js','overlay.js']) {
+    const source=read(name);
+    for(const m of source.matchAll(/\b(?:send|sendMessage)\(\{\s*type\s*:\s*['"](\w+)['"]/g)) sent.add(m[1]);
+    for(const m of source.matchAll(/\b(?:control|latest|apply)\(\s*['"](\w+)['"]/g)) sent.add(m[1]);
+  }
+  for(const type of ['session','connect','status','overlay','transport','mediaSeek','seek','signin','preference']) assert.ok(sent.has(type),type);
+  const shared=vm.createContext({URL});vm.runInContext(read('shared.js'),shared);
+  // and the menu's rows, whose requests the player's pages name (test_browser: each is a control of the list)
+  for(const type of shared.LuxAcris.CONTROLS) sent.add(type);
+  const older=shared.LuxAcris.WORKER_OLDER;
+  assert.match(older,/^This extension is older than the version in its folder: click Reload/);
+  const b=background();
+  await b.send({type:'connect',url:URL_A,position:0});
+  assert.equal((await b.send({type:'aNewRequest',video:'aqz-KE-bpKQ'})).error,older);
+  // The switch's Off last: it ends the tab's session, and with it what the others reach.
+  for(const type of [...[...sent].filter(type=>type!=='disconnect'),'disconnect']) {
+    // (the playback location the page asks of the worker, the one value it reads)
+    const reply=await b.send({type,video:'aqz-KE-bpKQ',playId:'x',value:type==='preference' ? 'detached' : null});
+    assert.notEqual(reply?.error,older,type);
+  }
+});
+
+// Edge and Chrome keep a worker's code through an update of the extension's folder and a browser restart, while the
+// page runs the folder's: a worker of 1.1.0 or before answers what it does not know (the media buttons) in words a
+// viewer cannot act on. The page says what to do instead, and does not ask it again at each status.
+test('a worker of an earlier version is said once in words that say what to do',async t=>{
+  let now=10000;
+  const p=page(URL_A,{before:w=>{w.Date.now=()=>now;}});t.after(()=>p.w.close());await settle();
+  const host={ok:true,loaded:true,video:'aqz-KE-bpKQ',duration:300,position:20,paused:false,speed:1,mode:'attached',
+    mediaControls:true,mediaButtons:null,playId:'a'.repeat(32)};
+  p.setHook(msg=>msg.type==='transport' ? {ok:false,error:'Unknown extension request.'} : {...host});
+  p.el('connect').click();await settle();
+  const notes=[];
+  for(let i=0;i<6;i++) {now+=1200;await p.tick();await settle();notes.push(p.el('note').textContent);}
+  assert.ok(notes.every(n=>!/Unknown/.test(n)),notes.join(' | '));
+  assert.ok(notes.includes(p.w.LuxAcris.WORKER_OLDER),notes.join(' | '));
+  assert.ok(p.calls.filter(m=>m.type==='transport').length<=2,'the refused request is not asked at each status');
+  // A player that drops a claim it took is asked again.
+  p.setHook(msg=>msg.type==='transport' ? {ok:true} : {...host});
+  const asked=p.calls.filter(m=>m.type==='transport').length;
+  host.mediaButtons=[];now+=1200;await p.tick();await settle();
+  host.mediaButtons=null;now+=1200;await p.tick();await settle();
+  assert.equal(p.calls.filter(m=>m.type==='transport').length,asked+1);
 });
 
 test('overlay geometry is sent on change with a heartbeat, not on every tick or DOM mutation',async()=>{
@@ -4852,6 +5051,109 @@ test('keyboard seeks coalesce, respect live/unknown duration and focused widgets
     live.w.document.body.dispatchEvent(new live.w.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}));await settle();
     assert.equal(live.calls.findLast(m=>m.type==='seek').value,45,'unknown duration must not clamp a seek to 0');
   } finally {live.dom.window.close();}
+});
+
+// Home, then Right 100 ms later, before the next status: 5 s, not the page's old 40 s plus 5. A key the player runs
+// moves its target where the page cannot see it; to a player that takes steps (`steps` in its status) a step goes as
+// a step and the reply says where the viewer is going.
+test('a step after a key the player ran goes as a step, and its reply moves the bar',async()=>{
+  const p=page();await settle();
+  const now=Date.now();p.w.Date.now=()=>now;
+  const keys={ArrowLeft:'back_5',ArrowRight:'forward_5',Home:'start_over',PageDown:'next_chapter',1:'seek_percent',
+    5:'seek_percent'};
+  const host={ok:true,loaded:true,video:'aqz-KE-bpKQ',position:40,duration:100,paused:true,speed:1,keys,steps:true,
+    chapters:[{start:0,end:60,title:'One'},{start:60,end:100,title:'Two'}]};
+  try {
+    p.setResponse(host);p.el('connect').click();await settle();
+    const doc=p.w.document,bar=doc.querySelector('.luxacris-timeline'),thumb=bar.querySelector('.luxacris-timeline-thumb');
+    const key=k=>bar.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true}));   // Home: in the player
+    const sent=()=>p.calls.filter(m=>['seek','seekBy','key'].includes(m.type)).map(m=>[m.type,m.value]);
+    p.setHook(msg=>msg.type==='seekBy' ? {...host,position:5,seeking:true} : {...host});
+    key('Home');await settle();
+    key('ArrowRight');await settle();
+    key('PageDown');await settle();
+    key('ArrowLeft');await settle();
+    assert.deepEqual(sent(),[['key','start_over'],['seekBy',5],['key','next_chapter'],['seekBy',-5]]);
+    assert.equal(thumb.style.left,'5%','the bar shows the player\'s target');
+    // In the seeks' queue a step adds to the page's own seek waiting there.
+    let finish;p.setHook(msg=>msg.type==='seek' ? new Promise(resolve=>finish=resolve) : {...host});
+    const before=p.calls.length;
+    key('5');key('1');key('ArrowRight');
+    finish({...host});await settle();
+    assert.deepEqual(p.calls.slice(before).filter(m=>m.type.startsWith('seek')).map(m=>[m.type,m.value]),
+      [['seek',50],['seek',15]]);
+    finish({...host});await settle();
+    // Steps waiting add up while they go the same way; one the other way waits as its own, so the player bounds each
+    // at the video's ends in order. A chapter and a timestamp link are times in the same queue: each takes the place
+    // of a step still waiting.
+    p.setHook(msg=>msg.type==='seekBy' ? new Promise(resolve=>finish=resolve) : {...host});
+    const steps=p.calls.length,moves=()=>p.calls.slice(steps).filter(m=>m.type.startsWith('seek')).map(m=>[m.type,m.value]);
+    key('ArrowRight');key('ArrowRight');key('ArrowRight');key('ArrowLeft');
+    for(let n=0;n<3;n++) {finish({...host});await settle();}
+    key('ArrowRight');key('ArrowRight');
+    doc.querySelector('.luxacris-chapter-button').click();doc.querySelector('[data-chapter="60"]').click();
+    finish({...host});await settle();
+    assert.deepEqual(moves(),[['seekBy',5],['seekBy',10],['seekBy',-5],['seekBy',5],['seek',60]]);
+    key('ArrowRight');key('ArrowRight');
+    const link=doc.createElement('a');link.href=URL_A+'&t=30s';doc.body.append(link);link.click();
+    finish({...host});await settle();
+    assert.deepEqual(moves().slice(5),[['seekBy',5],['seek',30]]);
+  } finally {p.dom.window.close();}
+});
+
+// While the video plays the page's clock runs on from the last status. A step's reply starts it again from where the
+// viewer is going, at the reply's time, and holds it there while the player seeks.
+test('while the video plays a step\'s reply sets the page\'s clock: from its time, held while the player seeks',async()=>{
+  const p=page();await settle();
+  let now=Date.now();p.w.Date.now=()=>now;
+  const host={ok:true,loaded:true,video:'aqz-KE-bpKQ',position:40,duration:100,paused:false,speed:1,steps:true};
+  try {
+    p.setResponse(host);p.el('connect').click();await settle();
+    const bar=p.w.document.querySelector('.luxacris-timeline'),shown=()=>Number(bar.getAttribute('aria-valuenow'));
+    // No status meanwhile: the bar shows the page's clock alone.
+    const step=async reply=>{
+      p.setHook(msg=>msg.type==='seekBy' ? {...host,...reply} : msg.type==='status' ? new Promise(()=>{}) : {...host});
+      bar.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}));await settle();
+    };
+    now+=1500;
+    await step({position:46.5,seeking:false});    // a player that landed as it answered
+    assert.equal(shown(),46,'from the reply\'s time, not the last status\'s');
+    now+=800;p.tick();await settle();     // the tick's status stays unanswered
+    assert.equal(shown(),47);
+    await step({position:52.5,seeking:true});
+    now+=800;p.tick();await settle();
+    assert.equal(shown(),52,'held at the target while the player seeks');
+  } finally {p.dom.window.close();}
+});
+
+// The media keys (the browser's, the system's) step as the page's keys do: after Home, which the player runs, the
+// browser's forward goes as a step through the page's seek queue, not as the page's old time plus its offset.
+test('a media key\'s step after a key the player ran goes as a step',async t=>{
+  const handlers=new Map();
+  const p=page(URL_A,{before:w=>{
+    Object.defineProperty(w.navigator,'mediaSession',{value:{setActionHandler(name,handler){handlers.set(name,handler);}}});
+    w.URL.createObjectURL=()=>'blob:local';w.URL.revokeObjectURL=()=>{};
+    w.Audio=class {async play(){this.paused=false;}pause(){this.paused=true;}remove(){}removeAttribute(){}load(){}};
+  }});
+  t.after(()=>p.w.close());
+  const now=Date.now();p.w.Date.now=()=>now;
+  const host={ok:true,loaded:true,video:'aqz-KE-bpKQ',playId:'a'.repeat(32),mediaControls:true,tabMedia:true,
+    position:40,duration:100,paused:true,speed:1,keys:{Home:'start_over'},steps:true};
+  p.setResponse(host);
+  await settle();p.el('connect').click();await settle();await settle();
+  const bar=p.w.document.querySelector('.luxacris-timeline'),start=p.calls.length;
+  bar.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Home',bubbles:true,cancelable:true}));await settle();
+  handlers.get('seekforward')({});await settle();
+  handlers.get('seekbackward')({seekOffset:10});await settle();
+  const sent=from=>p.calls.slice(from).filter(m=>/^(key|seek|media)/.test(m.type)).map(m=>[m.type,m.value]);
+  assert.deepEqual(sent(start),[['key','start_over'],['seekBy',5],['seekBy',-10]]);
+  // A time (seekto) goes in the same queue: it takes the place of a step still waiting, which it would otherwise
+  // overtake.
+  const before=p.calls.length;
+  let finish;p.setHook(msg=>msg.type==='seekBy' ? new Promise(resolve=>finish=resolve) : {...host});
+  handlers.get('seekforward')({});handlers.get('seekforward')({});handlers.get('seekto')({seekTime:30});
+  finish({...host});await settle();
+  assert.deepEqual(sent(before),[['seekBy',5],['seek',30]]);
 });
 
 test('volume forwarding ignores muting and preview players and coalesces slider drags',async()=>{
@@ -12599,7 +12901,8 @@ test('a refused silent start uses the window unless the document has played YouT
 test('the connected tab follows from a video through YouTube Home to the next selection',async t=>{
   for(const mode of ['attached','detached']) await t.test(mode,async t=>{
     const b=background(),first='aqz-KE-bpKQ',second='Ab3_dE5-gH7';
-    const host={ok:true,loaded:true,video:first,playId:'a'.repeat(32),mode,mediaControls:true,position:30,duration:100,speed:1,paused:true};
+    const host={ok:true,loaded:true,video:first,playId:'a'.repeat(32),mode,mediaControls:true,position:30,duration:100,speed:1,paused:true,
+      steps:true};
     b.setResponse(host);
     let now=10000;const handlers=new Map();
     const p=page(URL_A,{before:w=>{
@@ -12646,8 +12949,14 @@ test('the connected tab follows from a video through YouTube Home to the next se
     handlers.get('seekbackward')({});await settle();
     handlers.get('seekforward')({seekOffset:200});await settle();
     handlers.get('seekbackward')({seekOffset:200});await settle();
-    assert.deepEqual(b.messages.slice(before).filter(m=>m.action==='seek').map(m=>[m.video,m.value]),
-      [[first,41],[first,48],[first,43],[first,100],[first,0]]);
+    assert.deepEqual(b.messages.slice(before).filter(m=>/^seek/.test(m.action)).map(m=>[m.action,m.video,m.value]),
+      [['seek',first,41],['seekBy',first,7],['seekBy',first,-5],['seekBy',first,200],['seekBy',first,-200]]);
+    // A player that takes no steps (no `steps` in its status) gets a time from the page's clock.
+    const {steps:_steps,...older}=host;b.setResponse(older);now+=1200;await p.tick();await settle();
+    const beforeOlder=b.messages.length;
+    handlers.get('seekforward')({});await settle();
+    assert.deepEqual(b.messages.slice(beforeOlder).filter(m=>/^seek/.test(m.action)).map(m=>[m.action,m.value]),
+      [['seek',35]]);
     const beforeStop=b.messages.length;
     handlers.get('stop')();await settle();
     assert.deepEqual(b.messages.slice(beforeStop).filter(m=>m.action==='pause').at(-1).value,true);

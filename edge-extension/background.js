@@ -417,11 +417,12 @@ async function handle(message, sender) {
        (message.value!==null && here!==ownerVideo && (here || message.value.length))) return {ok:false};
     return native({action:'transport',playId:stored.playId,video:ownerVideo,value:message.value});
   }
-  if(message.type==='mediaPause' || message.type==='mediaSeek') {
+  if(['mediaPause','mediaSeek','mediaSeekBy'].includes(message.type)) {
     const here=LuxAcris.videoId(pageUrl(sender));
     if(message.playId!==stored.playId || message.video!==ownerVideo || (here && here!==ownerVideo))
       return {ok:false};
-    return native({action:message.type==='mediaPause' ? 'pause' : 'seek',video:ownerVideo,value:message.value,...revisions(message)});
+    const action={mediaPause:'pause',mediaSeek:'seek',mediaSeekBy:'seekBy'}[message.type];
+    return native({action,video:ownerVideo,value:message.value,...revisions(message)});
   }
   if(message.type==='followNote') {
     if(message.playId!==stored.playId || message.video!==ownerVideo) return {ok:false};
@@ -499,9 +500,7 @@ async function handle(message, sender) {
     await releaseCookies();
     return signinView(response,false);
   }
-  if (["pause", "seek", "speed", "picture", "preview", "quality", "subtitle", "audio", "volume", "mute", "compare", "fullscreen", "mode",
-       "subtitleDelay", "subtitleStyle", "subtitleText", "secondSubtitles", "subtitleMode", "info", "display", "key",
-       "preset", "page", "view"].includes(message.type)) {
+  if (LuxAcris.CONTROLS.includes(message.type)) {
     if (message.video !== LuxAcris.videoId(pageUrl(sender))) return {ok: false, error: "Video does not match this tab."};
     // byKey: a key left this volume, mute or speed: the player says it on the picture.
     const response=await native({action: message.type, video: message.video, value: message.value,
@@ -512,7 +511,8 @@ async function handle(message, sender) {
       dragTab=message.type==='preview' && Object.keys(message.value || {}).length ? tabId : null;
     return response;
   }
-  return {ok: false, error: "Unknown extension request."};
+  // A page of another version than this worker's code (shared.js, WORKER_OLDER).
+  return {ok: false, error: LuxAcris.WORKER_OLDER};
 }
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {

@@ -24,7 +24,10 @@ log = logging.getLogger(__name__)
 
 class PlaybackSession(gpu_prepare.Playback):
     """The viewer's render commands and the renderer acknowledgements that retire them: a file's first frame here, the
-    viewer's seeks and frame steps by their owner (PlayerWindow.seek_toward, seeks_done)."""
+    viewer's seeks and frame steps by their owner (PlayerWindow.seek_toward, seeks_done). The playback it announces
+    (gpu_prepare.Playback) lasts from an open until mpv drops the file (its end or an error) or the window parks
+    or closes (rest, closed): a video paused, by the viewer or at its last frame (keep-open), is playback too, for
+    this window and every other, as the local player's own rule has it."""
 
     # The longest observed exit of a killed preparation child was 358.5 ms.
     RENDERER_STOP_MS = 359
@@ -33,7 +36,6 @@ class PlaybackSession(gpu_prepare.Playback):
         super().__init__(cache)
         self.player = player
         self.phase = 'idle'
-        self.observed_pause = None
         self.commands = []
         self.frame_request = None   # the file whose first frame is awaited
         self.awaiting_file = False
@@ -93,8 +95,6 @@ class PlaybackSession(gpu_prepare.Playback):
         if args[0] in ('loadfile', 'playlist-play-index'):
             self.frame_request = request
             self.awaiting_file = True
-        if args[:2] == ('set_property', 'pause') and not args[2]:
-            self.observed_pause = None
         send()
 
     def _forget(self, request):
@@ -130,9 +130,7 @@ class PlaybackSession(gpu_prepare.Playback):
         if self.player.calibrating() or self.player._parked:
             return
         kind = event.get('event')
-        if kind == 'property-change' and event.get('name') == 'pause':
-            self.observed_pause = event.get('data')
-        elif kind == 'file-loaded':
+        if kind == 'file-loaded':
             self.awaiting_file = False
         elif self.frame_request is not None and (
                 kind == 'playback-restart' and not self.awaiting_file or
@@ -149,8 +147,6 @@ class PlaybackSession(gpu_prepare.Playback):
             self.cancel_commands()
             self.phase = 'stopping'
             self.player.backend.when_idle(self.stopped)
-            return
-        self.viewer_pause()
 
     def seeks_done(self):
         """The viewer's seeks and frame steps have all ended (their owner says: PlayerWindow._move_ended); observed
@@ -159,17 +155,10 @@ class PlaybackSession(gpu_prepare.Playback):
             return
         if self.phase == 'seeking':
             self.phase = 'playing'
-        self.viewer_pause()
-
-    def viewer_pause(self):
-        if (self.phase == 'playing' and self.frame_request is None and not self.wait.isActive()
-                and self.observed_pause is True and self.player._prepare_pause):
-            self.rest()
 
     def closed(self):
         self.cancel_commands()
         self.phase = 'idle'
-        self.observed_pause = None
         self.paused()
 
 
@@ -193,7 +182,7 @@ class PrepareMixin:
         self._draining = set()
         self._running_renderers = set()
         self._release_pending = self._close_after_workers = False
-        self._prepare_waiting_peer = self._prepare_pause = False
+        self._prepare_waiting_peer = False
         self._failed_fingerprint = None
         self._prepared_failed = {}  # gpu_prepare.signature -> step: what did not compile in the preparation
         self._preparing = []        # what preparing() said at the last apply_picture (_say_preparing)
@@ -482,7 +471,7 @@ class PrepareMixin:
     def _matrix_check_begin(self, fingerprint):
         """Before the plan, once per GPU, driver and build (luxacris.matrix_check): the matrix cores' picture and
         time against the plain passes', on Vulkan, for a GPU that has them on by its name. The local
-        player checks on its home page, the browser player when idle or paused. Playback cancels the check.
+        player checks on its home page, the browser player while no video is open in it. Playback cancels the check.
         True while the check runs: _matrix_check_done asks again,
         and the plan is made for the renderer as it is then."""
         if self._matrix_checking:
@@ -556,7 +545,7 @@ class PrepareMixin:
             return
         device, build = checking
         if verdict.cancelled:
-            self._matrix_checking = None       # try again at the next pause
+            self._matrix_checking = None       # try again when no video is open
         was = self._matrix_cores_used(device)
         self._matrix_store(build).save(device, verdict)     # for the build the check began with
         matrix_check.note(device, verdict)
@@ -681,16 +670,16 @@ class PrepareMixin:
                 or self._opener.pending is not None
                 or getattr(getattr(self, 'browser_bridge', None), 'pending_open', None)):
             return False
-        if self.loaded:
-            return self.paused and self._prepare_pause and self.viewer_paused and not self.display.at_end
-        return True
+        return not self.loaded      # a video paused is playback too (PlaybackSession)
 
     def preparation_may_run(self):
         return not self.restart_pending and self._can_prepare_here() and (self._playback is None or self._playback.idle())
 
     def _warm_for_video(self):
+        # The video's own warm-ups (the programs of the options the viewer asked for) run while it is loaded, paused or
+        # not, beside it: they hold no lease, so its Play waits for none of them. Background work waits on the lease.
         return (not self._parked and not self.calibrating() and not self.display.at_end
-                and not self._prepare_pause and (self.loaded and not self.paused or self.loading))
+                and (self.loaded or self.loading))
 
     def _admit_warmup(self, renderer=None):
         if self._closing or self._matrix_runner is not None or self._draining:
@@ -829,7 +818,7 @@ class PrepareMixin:
         self._wait_for_idle()
         if self._can_prepare_here():
             self._prepare_waiting_peer = True
-            self._prepare_timer.start(250)    # another process will not send this window a pause event
+            self._prepare_timer.start(250)    # another process will not send this window its playback's end
 
     def can_calibrate(self):
         """The player can play the preparation's calibration clips (only the local player does)."""

@@ -42,6 +42,12 @@ UNPLACED = 'The video could not be placed over this page, so it plays in a detac
 CHROMIUM = ('msedge.exe', 'chrome.exe')
 FIREFOX = ('firefox.exe',)
 BROWSERS = {'Chrome_WidgetWin_1': CHROMIUM, 'MozillaWindowClass': FIREFOX}
+# Edge and Chrome: the browser's window changed place or size since the page's last report, and no renderer has the
+# report's size: the report of the window as it is now is on its way (WindowsSurface.browser_viewport).
+WAITING = 'waiting for the page'
+# The page's reports kept, each for the size of the page's area it was made for (WindowsSurface.kept): the last of
+# each of the most recent sizes.
+KEPT_SIZES = 4
 
 
 def layout(frame, viewport):
@@ -58,6 +64,22 @@ def layout(frame, viewport):
     holes = [(px(a['x'])-left, px(a['y'])-top, px(a['x']+a['width'])-left,
               px(a['y']+a['height'])-top) for a in frame['holes']]
     return (x+left, y+top, w, h), clip, holes
+
+
+def fits(frame, rect):
+    """Edge and Chrome: whether a renderer's rectangle (left, top, width, height) has the size of the page's area the
+    report was made for (to 4 physical pixels)."""
+    return abs(rect[2]-frame['width']*frame['dpr']) <= 4 and abs(rect[3]-frame['height']*frame['dpr']) <= 4
+
+
+def same_page(kept, frame):
+    """Whether a report kept for a size stands for the page as its last report shows it: the same title (the video)
+    and zoom, and the same scroll where both give one (none in full screen, where the page scrolls as it will). The
+    window back at that size places the picture by such a report only; one from before the page changed (another
+    video, a zoom, a scroll at another size) would put it where the page's player no longer is."""
+    scrolls = kept.get('scroll'), frame.get('scroll')
+    return ((kept['title'], kept['dpr']) == (frame['title'], frame['dpr'])
+            and (None in scrolls or scrolls[0] == scrolls[1]))
 
 
 def page_place(frame):
@@ -98,7 +120,11 @@ class WindowsSurface:
         # meanwhile (the page reads its place again: AttachedOverlay.read_again).
         self.page_report = self.page_window = None
         self.page_moves = self.page_mark = 0
-        self.page_offset = None
+        self.page_offsets = {}
+        # Edge and Chrome: the reports kept for their page area's size (kept), the page's renderer (the one the last
+        # report fitted) and the page's area as last seen (its renderer's rectangle).
+        self.kept = []
+        self.renderer = self.page_area = None
         self.stale = None
         self.binding = None
         self.binding_token = None
@@ -166,6 +192,7 @@ class WindowsSurface:
         token = frame.get('windowToken', 'legacy')
         if token != self.binding_token:
             self.binding_token, self.binding = token, None
+            self.kept, self.renderer = [], None
         # Bind while the owning browser is foreground, including extraction time.
         # Afterwards validate that HWND independently of the foreground window.
         if self.binding:
@@ -237,18 +264,37 @@ class WindowsSurface:
             return None
         if browser is FIREFOX:
             return self.page_viewport(hwnd, frame)
-        candidates = []
+        # Each change of the window seen (a refresh's, or Windows' location event: watch) and the count when the page's
+        # report came, as Firefox's (page_viewport).
+        seen = hwnd, self.window_rect(hwnd)
+        if self.page_window != seen:
+            self.page_window = seen
+            self.page_moves += 1
+        if frame is not self.page_report:
+            self.page_report, self.page_mark = frame, self.page_moves
+        renderers = {}
         @self.callback
         def visit(child, _):
             if self.u.IsWindowVisible(child) and self.text(child, 'GetClassNameW') == 'Chrome_RenderWidgetHostHWND':
                 r = W.RECT()
                 if self.u.GetWindowRect(child, C.byref(r)):
-                    width, height = r.right-r.left, r.bottom-r.top
-                    if abs(width-frame['width']*frame['dpr']) <= 4 and abs(height-frame['height']*frame['dpr']) <= 4:
-                        candidates.append((hwnd, (r.left, r.top, width, height)))
+                    renderers[child] = r.left, r.top, r.right-r.left, r.bottom-r.top
             return True
         self.u.EnumChildWindows(hwnd, visit, 0)
-        return candidates[0] if len(candidates) == 1 else (hwnd, None)
+        candidates = [child for child, rect in renderers.items() if fits(frame, rect)]
+        if len(candidates) == 1:
+            self.renderer = candidates[0]
+            self.page_area = renderers[self.renderer]
+            self.kept = [frame, *(f for f in self.kept if not fits(f, self.page_area))][:KEPT_SIZES]
+            return hwnd, self.page_area
+        # The page's renderer at the size of a report kept (the window back from full screen, or at a size it had):
+        # that report's place, until the page's report of the window as it is now comes.
+        self.page_area = renderers.get(self.renderer)
+        kept = next((f for f in self.kept if fits(f, self.page_area) and same_page(f, frame)), None) \
+            if self.page_area and not candidates else None
+        if kept is not None:
+            return hwnd, self.page_area, kept
+        return hwnd, WAITING if not candidates and self.page_mark != self.page_moves else None
 
     def page_viewport(self, hwnd, frame):
         """Firefox, as browser_viewport: (hwnd, the page's viewport) where its place fits the window now,
@@ -277,11 +323,21 @@ class WindowsSurface:
             self.stale = None if still else frame
             if still:
                 left, top, width, height = page_place(frame)
-                self.page_offset = hwnd, client[2:], left-client[0], top-client[1], width, height
-        if not self.page_offset or self.page_offset[:2] != (hwnd, client[2:]):
+                key = hwnd, client[2:]
+                self.page_offsets.pop(key, None)
+                self.page_offsets[key] = left-client[0], top-client[1], width, height, frame
+                while len(self.page_offsets) > KEPT_SIZES:
+                    self.page_offsets.pop(next(iter(self.page_offsets)))
+        kept = self.page_offsets.get((hwnd, client[2:]))
+        if not kept:
             return None
-        _, _, x, y, width, height = self.page_offset
-        return hwnd, page_fit((client[0]+x, client[1]+y, width, height), client, self.fills_monitor(hwnd))
+        x, y, width, height, taken = kept
+        view = page_fit((client[0]+x, client[1]+y, width, height), client, self.fills_monitor(hwnd))
+        if view is None or page_place(frame)[2:] == (width, height):
+            return hwnd, view
+        # The window back at a size a place was taken at (out of full screen): the report it was taken from lays the
+        # picture out until one of this size comes, where it stands for the page as it is (same_page).
+        return (hwnd, view, taken) if same_page(taken, frame) else None
 
     def fills_monitor(self, hwnd):
         """Whether the window covers its monitor exactly (full screen; a maximized window reaches past it)."""
@@ -390,6 +446,12 @@ class WindowsSurface:
             if region:
                 self.g.DeleteObject(region)
         self.regions[hwnd] = shape
+
+    def inside(self, hwnd):
+        """Whether this surface lies within the page's area as last seen (browser_viewport: its renderer)."""
+        mine, area = self.window_rect(hwnd), self.page_area
+        return bool(mine and area) and area[0] <= mine[0] and area[1] <= mine[1] and mine[2] <= area[0]+area[2] \
+            and mine[3] <= area[1]+area[3]
 
     def window_rect(self, hwnd):
         r = W.RECT()
@@ -611,8 +673,14 @@ class AttachedOverlay(QObject):
             # Switching applications is normal. Only a browser-focused heartbeat
             # continually unable to locate a viewport warrants recovery.
             return
-        browser_hwnd, viewport = found
-        if viewport is None:
+        # The viewport, and the report it was found for where it is not the page's last (a report kept for the page's
+        # area at this size: WindowsSurface.kept).
+        browser_hwnd, viewport, *kept = found
+        # The window changed (a resize, full screen) and the page's report of it is on its way: the playing picture
+        # stays as it is, where it lies within the page's area, rather than leaving the page's black for a frame or two.
+        if viewport is WAITING and self.player.loaded and self.surface.inside(self.hwnd):
+            return
+        if viewport in (None, WAITING):
             self.hide('hidden: ambiguous renderer window')
             if self.missing_since is None:
                 self.missing_since = now
@@ -623,7 +691,7 @@ class AttachedOverlay(QObject):
         if not self.player.loaded:
             self.hide('hidden: player loading')
             return
-        geometry, clip, holes = layout(self.frame, viewport)
+        geometry, clip, holes = layout(kept[0] if kept else self.frame, viewport)
         if geometry[2] < 2 or geometry[3] < 2 or clip[2] <= clip[0] or clip[3] <= clip[1]:
             self.hide('hidden: clipped away')
             return

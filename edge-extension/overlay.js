@@ -54,6 +54,9 @@ globalThis.LuxAcrisOverlay = function () {
     if(videoRect.height<2) return {visible:false};
     return {visible:true,title:document.title.slice(0,512),dpr:devicePixelRatio,
       width:innerWidth,height:innerHeight,rect:videoRect,holes,
+      // The page's scroll, outside full screen (in YouTube's own the page scrolls as it will): a report the player
+      // keeps for a size places the picture again only for the page at the same scroll.
+      scroll:fullscreen ? null : [scrollX,scrollY],
       // Firefox draws every tab in its one window, where the player finds no window of the page's own: the page
       // gives its viewport's place on the screen (CSS pixels). Chromium has no such property.
       ...(typeof mozInnerScreenX==='number' ? {screen:{x:mozInnerScreenX,y:mozInnerScreenY}} : {})};

@@ -287,7 +287,7 @@ def test_each_part_sets_up_its_own_state(player, monkeypatch):
                     '_hdr_ahead_fit_since', '_matrix_runner', '_matrix_checking', '_renderer_awaited', 'prepare_overlay',
                     'warm_host', '_prepare_record', '_prepare_lock', '_prepare_timer', '_prepare_screen',
                     '_prepare_waiting_idle', '_failed_fingerprint', '_playback', '_work_watch', '_prepare_waiting_peer',
-                    '_prepare_pause', '_running_renderers', '_draining', '_release_pending', '_close_after_workers'}
+                    '_running_renderers', '_draining', '_release_pending', '_close_after_workers'}
     assert not init & prep, sorted(init & prep)
     assert not prep & (motion | fit | restore | double | cost | store | dith | restart | sharp | noise | scale
                        | chro | band | rate | fail)
@@ -300,7 +300,7 @@ def test_each_part_sets_up_its_own_state(player, monkeypatch):
                                                    '_prepare_lock': None, '_prepare_timer': None, '_prepare_screen': False,
                                                    '_prepare_waiting_idle': False, '_failed_fingerprint': None,
                                                    '_playback': None, '_work_watch': None, '_prepare_waiting_peer': False,
-                                                   '_prepare_pause': False, '_running_renderers': set(), '_draining': set(), '_release_pending': False, '_close_after_workers': False}
+                                                   '_running_renderers': set(), '_draining': set(), '_release_pending': False, '_close_after_workers': False}
     from luxacris.player_passes import PassesMixin
     passes = stored(PassesMixin._init_passes)
     assert passes == {'_passes_generation', '_passes_after', '_passes_first', '_shown_params', '_passes_timer',

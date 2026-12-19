@@ -637,8 +637,8 @@ file…** reads presets exported from the Fit to this GPU planning page. Both pl
 
 ### Preparing a step for this GPU
 
-The YouTube player reuses picture options either player has prepared for this GPU. It prepares missing options while idle or when you pause its video. The local player prepares on its home page.
-When you open, play or seek a video, playback waits briefly for GPU preparation to stop. If preparation is still running, playback starts anyway and the Playback log tells you why.
+The YouTube player reuses picture options either player has prepared for this GPU. Options it still lacks are prepared as you turn them on, while the video plays or is paused; the rest of the preparation and the check of the GPU's matrix cores wait until no video is open in either player, paused or not. The local player prepares on its home page.
+When you open a video, playback waits briefly for GPU preparation to stop. If preparation is still running, playback starts anyway and the Playback log tells you why.
 When you return a video to YouTube, the hidden player stops preparing. The local player treats the page's video like video in any other program.
 Fit to this GPU uses a saved reading for the same picture settings and size, or takes its first reading as the video plays.
 
@@ -1227,7 +1227,9 @@ play shows a waiting message over the picture. If the player asks you to try aga
 the message clears when a press or a status update confirms the video has opened.
 The time and the seek bar run
 with the player; other changes show on the next status update, about a second
-later. The seek bar shows thumbnails when YouTube has
+later. While you hold the seek bar, its thumb and the time follow the pointer, and the player seeks once,
+where you let go; outside full screen, Esc lets go without a seek (in YouTube's full screen the browser takes
+Esc first, to leave full screen). The seek bar shows thumbnails when YouTube has
 them, and chapters with their titles; the chapter title beside the time opens
 a chapter list. The ⓘ button left of the captions button shows the player's
 Playback info over the picture, underlined while it shows. Timestamp links in the description and comments seek the

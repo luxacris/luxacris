@@ -540,6 +540,9 @@ class BrowserBridge(QObject):
                 "videoHeight": w.playing_height(), "signedIn": w.signin_file is not None,
                 # This player keeps whose sign-in it holds: a request's `signer` reads its own (_handle).
                 "signers": True,
+                # It adds a step ('seekBy') to where the viewer is going: the page sends its steps as steps only to a
+                # player that says so; to an earlier one, which takes only times, as times. Additive, as above.
+                "steps": True,
                 "signinError": self.signin_error,
                 "subtitle": w.subtitles.currentData(),
                 # The audio track playing (youtube_audio.KEY, '' for a video's one unnamed track): the page's
@@ -841,6 +844,8 @@ class BrowserBridge(QObject):
                     self._play()
             elif action == "seek":
                 self.window.seek_to(message["value"])
+            elif action == "seekBy":
+                self.window.seek_relative(message["value"])
             elif action == "speed":
                 self.window.speed.setValue(message["value"])
             elif action == "compare":

@@ -1027,25 +1027,14 @@ class PlayerWindow(ControlsMixin, NextMixin, InfoMixin, SubtitlesMixin, SourceMi
             self.browser_refresh.before_unpause()
         if self._pause_request is not None:
             self._pause_request = not self.paused
-        if self.loaded:
-            self._prepare_pause = not self.paused
-            if self.paused and self._playback is not None:
-                self._playback.observed_pause = None
-                self._playback.ask('playing')
+        if self.loaded and self.paused and self._playback is not None:
+            self._playback.ask('playing')
         super().toggle_pause()
 
     def set_playback_pause(self, paused, *, for_switch=False):
-        if not for_switch:
-            self._prepare_pause = paused
-            if self._playback is not None and paused:
-                self._playback.viewer_pause()
         if not paused and self.loaded and not self.calibrating():
             self._playback_state_changed(starting=True)
         super().set_playback_pause(paused, for_switch=for_switch)
-
-    def set_load_pause(self, paused):
-        self._prepare_pause = paused
-        super().set_load_pause(paused)
 
     def calibrating(self):
         return False
