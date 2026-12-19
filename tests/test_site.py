@@ -189,17 +189,32 @@ def test_every_tile_on_the_front_page_is_one_link_led_by_its_title_with_no_words
     assert not set.intersection(*({text for _, text in texts} for texts in pieces))
 
 
+def stylesheet():
+    """The site's stylesheet without its comments, and its rules as (selectors, declarations), those in @media too."""
+    css = re.sub(r'/\*.*?\*/', '', (SITE / 'style.css').read_text(encoding='utf-8'), flags=re.S)
+    return css, [([s.strip() for s in selectors.split(',')], body)
+                 for selectors, body in re.findall(r'([^{}]+)\{([^{}]*)\}', css)]
+
+
 def test_one_chevron_signs_a_page_of_the_site_and_every_tile_s_title_carries_it():
     """One rule draws the chevron (the Guides menu turns it down), a tile's title among its users; it moves on hover
     only where motion is welcome. The stylesheet's rules, not the pixels."""
-    css = re.sub(r'/\*.*?\*/', '', (SITE / 'style.css').read_text(encoding='utf-8'), flags=re.S)
-    rules = [([s.strip() for s in selectors.split(',')], body)
-             for selectors, body in re.findall(r'([^{}]+)\{([^{}]*)\}', css)]
+    css, rules = stylesheet()
     drawn = [selectors for selectors, body in rules if 'border-width: 0 2px 2px 0' in body]
     assert len(drawn) == 1 and '.cards strong::after' in drawn[0], drawn
     calm, = re.findall(r'@media \(prefers-reduced-motion: no-preference\) \{(.*?)\n\}', css, re.S)
     moves = re.compile(r'\btranslate\s*:')
     assert moves.search(calm) and not moves.search(css.replace(calm, ''))
+
+
+def test_the_guides_list_opens_under_its_own_word():
+    """Over the page, the list is placed against the menu itself, not the header's links, and from its left edge:
+    it opens under the word Guides wherever the header puts the word. The stylesheet's rules, not the pixels."""
+    _, rules = stylesheet()
+    side = {edge: re.compile(rf'(?<![\w-]){edge}\s*:') for edge in ('left', 'right')}
+    assert any(re.search(r'\bposition:\s*relative', body) for selectors, body in rules if selectors == ['.guides'])
+    over, = [body for selectors, body in rules if selectors == ['.guides ul'] and 'position: absolute' in body]
+    assert side['left'].search(over) and not side['right'].search(over)
 
 
 def test_every_page_has_one_h1_and_a_title_and_description_of_its_own(pages):

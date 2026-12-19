@@ -61,7 +61,6 @@ header, footer, nav {
   gap: .5rem clamp(1rem, 3vw, 2.5rem);
 }
 header { padding: clamp(1rem, 2vw, 1.75rem) 0; }
-header nav { position: relative; }
 .brand { width: auto; height: clamp(2.25rem, 3.5vw, 3rem); }
 footer { padding: 1.75rem 0 2.5rem; border-top: 1px solid var(--line); font-size: .95rem; }
 footer p, small { color: #a3a3ad; }
@@ -112,6 +111,7 @@ small { display: block; margin-top: .75rem; font-size: clamp(.9rem, 1.15vw, 1rem
 section p + p { margin-top: 1rem; }
 
 /* The guides menu: a list under its name, over the page on a wide screen, in the page's flow on a narrow one */
+.guides { position: relative; }
 .guides summary {
   display: flex;
   align-items: center;
@@ -129,7 +129,7 @@ section p + p { margin-top: 1rem; }
 .guides ul {
   position: absolute;
   top: 100%;
-  right: 0;
+  left: calc(-1.2rem - 1px);         /* the entries' text under the word: the border, the padding, an entry's padding */
   z-index: 1;
   width: max-content;
   margin: .25rem 0 0;
