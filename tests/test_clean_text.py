@@ -315,8 +315,10 @@ def test_every_relative_markdown_link_resolves(files):
     assert not broken, '\n'.join(broken)
 
 
-# A page the tests serve: its root-relative links by the server's routes (tests/headless_browser.py)
-HTML_ROUTES = {'tests/data/browser/': {'/ext/': 'edge-extension/', '/': 'tests/data/browser/'}}
+# A page served from a root: its root-relative links by the server's routes (the tests' server,
+# tests/headless_browser.py; the website, published at its address's root)
+HTML_ROUTES = {'tests/data/browser/': {'/ext/': 'edge-extension/', '/': 'tests/data/browser/'},
+               'site/': {'/': 'site/'}}
 
 
 def test_every_relative_html_link_resolves(files):

@@ -18,6 +18,18 @@ For YouTube, install yt-dlp from Browser setup. Some sites also need Deno.
 - [Installation and browser add-on setup](https://github.com/luxacris/luxacris/blob/main/docs/user-guide/install.md) ([Markdown](https://raw.githubusercontent.com/luxacris/luxacris/main/docs/user-guide/install.md))
 - [Compatibility, tested hardware and limitations](https://github.com/luxacris/luxacris/blob/main/COMPATIBILITY.md) ([Markdown](https://raw.githubusercontent.com/luxacris/luxacris/main/COMPATIBILITY.md))
 
+## Problems it answers
+
+- [HDR films on an SDR screen or an HDR TV: tone mapping, HDR output and Windows HDR turned on and off for each film](https://luxacris.com/hdr.html)
+- [Bands in skies and dark scenes: debanding on Auto](https://luxacris.com/banding.html)
+- [Low-resolution video on a 4K screen: a learned 2× doubler, full-resolution colour, deinterlacing](https://luxacris.com/upscaling.html)
+- [Blocky or noisy video: compression artifacts, camera noise and grain](https://luxacris.com/artifacts.html)
+- [Judder, the refresh rate and smooth motion: the display matched to the film, even frame times, smoother motion by choice](https://luxacris.com/judder.html)
+- [YouTube in a desktop player from the YouTube page, and picture processing on other sites in Edge and Chrome](https://luxacris.com/youtube.html)
+- [A laptop or an older graphics card: Fit to this GPU and lighter choices](https://luxacris.com/older-gpu.html)
+- [Surround sound to a receiver or a TV: passthrough, Dolby Digital encoding, a night mode](https://luxacris.com/sound.html)
+- [Shaders for your own mpv: the shader pack and its sample mpv.conf](https://luxacris.com/shader-pack.html)
+
 ## Playback
 
 - [User guide for local files, subtitles, HDR, refresh rate, processed copies and browser playback](https://raw.githubusercontent.com/luxacris/luxacris/main/docs/user-guide.md)

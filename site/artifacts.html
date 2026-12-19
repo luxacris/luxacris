@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Blocky or noisy video: compression artifacts and noise – Lux Acris</title>
+  <meta name="description" content="Clean up blocks, ringing and mosquito noise in streams and small files, and camera noise or heavy grain, as the video plays. Auto leaves good sources alone.">
+  <link rel="canonical" href="https://luxacris.com/artifacts.html">
+  <link rel="icon" type="image/png" sizes="16x16" href="breakout-16.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="breakout-32.png">
+  <link rel="icon" type="image/png" sizes="256x256" href="breakout-256.png">
+  <meta name="theme-color" content="#0f0f10">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://luxacris.com/artifacts.html">
+  <meta property="og:site_name" content="Lux Acris">
+  <meta property="og:title" content="Blocky or noisy video: compression artifacts and noise – Lux Acris">
+  <meta property="og:description" content="Clean up blocks, ringing and mosquito noise in streams and small files, and camera noise or heavy grain, as the video plays. Auto leaves good sources alone.">
+  <meta property="og:image" content="https://luxacris.com/preview.jpg">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="Lux Acris video player for Windows showing a hiker in the mountains.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="style.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {"@type": "ListItem", "position": 1, "name": "Home", "item": "https://luxacris.com/"},
+      {"@type": "ListItem", "position": 2, "name": "Blocky or noisy video", "item": "https://luxacris.com/artifacts.html"}
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header>
+    <a href="./"><img class="brand" src="breakout-lockup-dark.svg" width="144" height="40" alt="Lux Acris"></a>
+    <nav aria-label="Main">
+      <details class="guides">
+        <summary>Guides</summary>
+        <ul>
+          <li><a href="./#guides">All guides</a></li>
+          <li><a href="hdr.html">HDR films</a></li>
+          <li><a href="banding.html">Banding</a></li>
+          <li><a href="upscaling.html">Upscaling</a></li>
+          <li><a href="artifacts.html" aria-current="page">Blocky or noisy video</a></li>
+          <li><a href="judder.html">Judder and refresh rate</a></li>
+          <li><a href="youtube.html">YouTube and other sites</a></li>
+          <li><a href="older-gpu.html">Laptops and older graphics cards</a></li>
+          <li><a href="sound.html">Surround sound</a></li>
+          <li><a href="shader-pack.html">Shaders for mpv</a></li>
+        </ul>
+      </details>
+      <a href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide.md">User guide</a>
+      <a class="out" href="https://github.com/luxacris/luxacris">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="./">Home</a><span aria-hidden="true">›</span><span aria-current="page">Blocky or noisy video</span>
+    </nav>
+    <article>
+      <h1>Blocky or noisy video</h1>
+      <p class="lead">Streams and small files show square blocks in dark areas and flat colours, rings around edges
+        and text, and a shimmer of noise around moving outlines. Video from a phone or a camera in low light is
+        grainy with noise. On a large screen all of it shows more.</p>
+
+      <h2 id="compression">Blocks, rings and mosquito noise</h2>
+      <p><strong>Artifact removal</strong> is on by default, on Auto. Restore cleans up the blocking, ringing and
+        mosquito noise that compression adds. Auto leaves good sources alone, such as a remux or a lossless file,
+        and picks the strength for the rest: Restore · compressed video or Restore · detail-preserving.</p>
+      <p>On a fixed set of frames from six films, encoded with common codecs at many qualities and measured on one
+        PC, Restore brought the picture closer to the uncompressed source on every encoded set, in brightness and
+        more so in colour. On clean frames, where it should change nothing, it changed them by less than 0.4 of a
+        code on average (RMS).</p>
+
+      <h2 id="noise">Camera noise and heavy grain</h2>
+      <p><strong>Noise reduction</strong> is off by default. Denoise has two levels.
+        <strong>Denoise · keeps grain</strong> takes out camera noise, keeps the character of film grain and leaves
+        clean video nearly untouched. <strong>Denoise · removes grain</strong> takes out much of the film grain and
+        heavy noise, and softens fine texture and moving detail. The <strong>Temporal</strong> switch, for either
+        level, makes the picture steadier and a little cleaner, and adds no delay.</p>
+      <p>On eight 8-bit SDR films with grain or noise, each level without Temporal and every other effect off, Denoise · keeps grain
+        removed a median 2 % of the noise, which leaves film grain as it is: its effect shows on camera noise.
+        Denoise · removes grain removed a median 30 %.</p>
+
+      <h2 id="how">How to use it</h2>
+      <ol>
+        <li>Play the video and open <strong>Post-processing</strong>. The <strong>Artifact removal</strong> row
+          says what Auto picked, for example “Auto · Restore compressed”.</li>
+        <li>Where blocks remain in a poor stream, open the row and choose <strong>Restore · compressed
+          video</strong>.</li>
+        <li>For noise, turn on <strong>Noise reduction</strong>. Its page has the two levels and the
+          <strong>Temporal</strong> switch.</li>
+        <li>Press <kbd>B</kbd> (Compare original) to see the same frame without processing.</li>
+      </ol>
+      <p>In the local player, a choice you change while a file plays stays with that file. Save it to the preset to
+        use it for every video.</p>
+
+      <h2 id="needs">What it needs</h2>
+      <ul>
+        <li>A graphics card and driver with Vulkan or Direct3D 11. Temporal takes more GPU time and video memory;
+          on a card with too little memory for it, it does not run and the row says why.</li>
+        <li>Video in 4:2:0 or 4:2:2 colour at 8 to 12 bits (on 4:2:2 Restore cleans the brightness only).</li>
+        <li>In Edge and Chrome on <a href="youtube.html#other-sites">other sites</a>, the extension runs Restore and
+          Denoise in the page too, without Temporal. There Auto restores video up to 1080p and leaves 1440p and 4K
+          alone.</li>
+      </ul>
+
+      <h2 id="limits">Limits</h2>
+      <ul>
+        <li>Auto goes by how much data the video has, and that is not its quality: grainy film at a high bitrate can
+          look worse than clean film at a lower one.</li>
+        <li>On the cleanest encodes of one animated series in flat colours, even Restore · detail-preserving
+          measured worse than off.</li>
+        <li>Denoise · removes grain changes the film’s look: it is your choice, never Auto’s.</li>
+        <li>The <a href="https://github.com/luxacris/luxacris/blob/main/docs/plugins/restore.md#measured-against">Restore</a>
+          and <a href="https://github.com/luxacris/luxacris/blob/main/docs/plugins/denoise.md#measured-results">Denoise</a>
+          pages give the measurements, losses included.</li>
+      </ul>
+
+      <h2 id="more">Related</h2>
+      <ul>
+        <li><a href="banding.html">Bands in skies and dark scenes</a></li>
+        <li><a href="upscaling.html">Low-resolution video on a 4K screen</a>: Double Stream cleans up while it doubles</li>
+        <li><a href="youtube.html">YouTube in a desktop player</a></li>
+        <li>The user guide: <a href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide.md#choices-per-video">choices per video</a> and <a href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide.md#presets">presets</a></li>
+      </ul>
+
+      <aside class="get">
+        <a class="download" href="https://github.com/luxacris/luxacris/releases/latest">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M11 3h2v10.2l4.3-4.3 1.4 1.4L12 17l-6.7-6.7 1.4-1.4 4.3 4.3V3ZM3 15h2v4h14v-4h2v6H3z"/>
+          </svg>
+          Download from GitHub
+        </a>
+        <small>Free and open source · Windows 10 and 11, 64-bit (x64)</small>
+      </aside>
+    </article>
+  </main>
+
+  <footer>
+    <p>No account or telemetry.</p>
+    <nav aria-label="Project">
+      <a href="https://github.com/luxacris/luxacris/blob/main/PRIVACY.md">Privacy</a>
+      <a href="https://github.com/luxacris/luxacris">Source code</a>
+      <a href="https://github.com/luxacris/luxacris/blob/main/CHANGELOG.md">Release history</a>
+    </nav>
+  </footer>
+</body>
+</html>

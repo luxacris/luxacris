@@ -42,6 +42,16 @@ a:focus-visible { outline: 2px solid white; outline-offset: 3px; }
   background: currentColor;
   clip-path: polygon(15% 75%, 65% 25%, 25% 25%, 25% 15%, 85% 15%, 85% 75%, 75% 75%, 75% 32%, 22% 82%);
 }
+/* The chevron: after a tile's title it opens a page of this site (.out's arrow leaves the site); turned down, the
+   Guides menu */
+.guides summary::after, .cards strong::after {
+  content: "";
+  flex: none;
+  width: .4em;
+  height: .4em;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+}
 
 header, footer, nav {
   display: flex;
@@ -98,6 +108,129 @@ small { display: block; margin-top: .75rem; font-size: clamp(.9rem, 1.15vw, 1rem
 #picture .shot { grid-column: 1; grid-row: 1; }
 #picture h2 { font-size: clamp(2rem, 3.5vw, 3rem); }
 #picture p { margin-top: 1rem; }
+section p + p { margin-top: 1rem; }
+
+/* The guides menu: a list under its name, over the page on a wide screen, in the page's flow on a narrow one */
+.guides { position: relative; }
+.guides summary {
+  display: flex;
+  align-items: center;
+  gap: .55em;
+  min-height: 2.5rem;
+  color: var(--text);
+  cursor: pointer;
+  list-style: none;
+}
+.guides summary::-webkit-details-marker { display: none; }
+.guides summary::after { transform: translateY(-25%) rotate(45deg); }
+.guides[open] summary::after { transform: translateY(25%) rotate(-135deg); }
+.guides summary:hover { text-decoration: underline; }
+.guides summary:focus-visible { outline: 2px solid white; outline-offset: 3px; }
+.guides ul {
+  position: absolute;
+  top: 100%;
+  left: calc(-1.2rem - 1px);         /* the entries' text under the word: the border, the padding, an entry's padding */
+  z-index: 1;
+  width: max-content;
+  margin: .25rem 0 0;
+  padding: .4rem;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: .6rem;
+  background: #26262a;
+  box-shadow: 0 .75rem 2rem rgb(0 0 0 / .55);
+}
+.guides li:first-child { margin-bottom: .3rem; padding-bottom: .3rem; border-bottom: 1px solid var(--line); }
+.guides li a { display: flex; padding: 0 .8rem; border-radius: .35rem; }
+.guides li a:hover { background: #333338; text-decoration: none; }
+.guides [aria-current="page"] { color: var(--beam); font-weight: 600; }
+
+/* The problems, as the way in */
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: .75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cards a {
+  display: block;
+  height: 100%;
+  box-sizing: border-box;
+  padding: .9rem 1.1rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: .6rem;
+  background: #151517;
+}
+.cards a:hover, .cards a:focus-visible { border-color: #a3a3ad; background: #1c1c1f; text-decoration: none; }
+.cards strong {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: .75rem;
+  color: var(--text);
+  font-weight: 600;
+  line-height: 1.3;
+}
+.cards strong::after { margin: .42em .3em 0 0; color: var(--beam); transform: rotate(-45deg); }
+.cards span { display: block; margin-top: .35rem; color: #a3a3ad; font-size: .9em; line-height: 1.4; }
+@media (prefers-reduced-motion: no-preference) {
+  .cards strong::after { transition: translate .15s ease-out; }
+  .cards a:hover strong::after, .cards a:focus-visible strong::after { translate: .25rem 0; }
+}
+
+/* A problem's page */
+.crumbs { justify-content: flex-start; gap: .5rem; color: #a3a3ad; font-size: .95rem; }
+.crumbs a { color: #c8c8d0; text-decoration: underline; }
+article { padding: clamp(.5rem, 2vw, 1.5rem) 0 var(--space); font-size: clamp(1.0625rem, 1.3vw, 1.175rem); }
+article > * { max-width: 46rem; }
+article > .trio, article > .shot { max-width: 64rem; }
+article h1 { margin: .25rem 0 1.25rem; font-size: clamp(2.2rem, 4.2vw, 3.5rem); }
+article h2 { margin: 2.75rem 0 .75rem; font-size: clamp(1.4rem, 2.2vw, 1.85rem); scroll-margin-top: 1rem; }
+article p + p, article p + ul, article p + ol, article ul + p, article ol + p { margin-top: .9rem; }
+article ul, article ol { margin: .75rem 0 0; padding-left: 1.35rem; }
+article li + li { margin-top: .5rem; }
+article strong { color: var(--text); font-weight: 600; }
+article p a, article li a, section p a, .credit a {
+  display: inline;
+  min-height: 0;
+  text-decoration: underline;
+  text-decoration-color: #7a7a84;
+}
+article p a:hover, article li a:hover, section p a:hover { text-decoration-color: currentColor; }
+.lead { color: var(--text); font-size: clamp(1.18rem, 1.7vw, 1.4rem); line-height: 1.45; }
+code { color: var(--text); font-family: Consolas, ui-monospace, monospace; font-size: .92em; }
+kbd {
+  padding: 0 .3em;
+  border: 1px solid #7a7a84;
+  border-radius: .25rem;
+  color: var(--text);
+  font: inherit;
+  font-size: .9em;
+}
+.trio {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: .75rem;
+  margin-top: 2rem;
+}
+.trio figure { margin: 0; }
+.trio img { display: block; width: 100%; height: auto; border-radius: .4rem; }
+.trio figcaption { margin-top: .4rem; color: #a3a3ad; font-size: .95rem; line-height: 1.35; }
+.trio .after figcaption { color: var(--text); font-weight: 600; }
+.credit { margin-top: .75rem; color: #a3a3ad; font-size: .875rem; }
+article > .shot { margin-top: 2rem; }
+.get {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem 1.5rem;
+  margin-top: 3rem;
+  padding-top: 2rem;
+  border-top: 1px solid var(--line);
+}
+.get small { margin: 0; }
 
 @media (max-width: 58rem) {
   body { width: min(90%, 43rem); }
@@ -113,15 +246,20 @@ small { display: block; margin-top: .75rem; font-size: clamp(.9rem, 1.15vw, 1rem
 @media (max-width: 39rem) {
   header, footer { flex-direction: column; align-items: flex-start; }
   nav { gap: 0 .75rem; font-size: .9rem; width: 100%; }
+  .crumbs { width: auto; }
+  .guides[open] { flex-basis: 100%; }
+  .guides ul { position: static; width: auto; margin-bottom: .5rem; box-shadow: none; }
   header { gap: .5rem; padding-bottom: .75rem; }
   footer { padding-bottom: 1.5rem; }
+  .trio { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 24rem) {
   header nav { display: grid; grid-template-columns: 1fr 1.25fr; column-gap: 1rem; }
+  .guides[open] { grid-column: 1 / -1; }
 }
 
 @media (forced-colors: active) {
-  .download { outline: 1px solid LinkText; }
+  .download, .cards a { outline: 1px solid LinkText; }
   .out::after { forced-color-adjust: none; background: LinkText; }
 }

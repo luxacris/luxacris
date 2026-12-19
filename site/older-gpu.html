@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Video on a laptop or an older graphics card – Lux Acris</title>
+  <meta name="description" content="Picture processing on a weaker graphics card: Fit to this GPU measures your card and gives up the steps that lose the least quality first, and says which.">
+  <link rel="canonical" href="https://luxacris.com/older-gpu.html">
+  <link rel="icon" type="image/png" sizes="16x16" href="breakout-16.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="breakout-32.png">
+  <link rel="icon" type="image/png" sizes="256x256" href="breakout-256.png">
+  <meta name="theme-color" content="#0f0f10">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://luxacris.com/older-gpu.html">
+  <meta property="og:site_name" content="Lux Acris">
+  <meta property="og:title" content="Video on a laptop or an older graphics card – Lux Acris">
+  <meta property="og:description" content="Picture processing on a weaker graphics card: Fit to this GPU measures your card and gives up the steps that lose the least quality first, and says which.">
+  <meta property="og:image" content="https://luxacris.com/preview.jpg">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="Lux Acris video player for Windows showing a hiker in the mountains.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="style.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {"@type": "ListItem", "position": 1, "name": "Home", "item": "https://luxacris.com/"},
+      {"@type": "ListItem", "position": 2, "name": "Laptops and older graphics cards", "item": "https://luxacris.com/older-gpu.html"}
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header>
+    <a href="./"><img class="brand" src="breakout-lockup-dark.svg" width="144" height="40" alt="Lux Acris"></a>
+    <nav aria-label="Main">
+      <details class="guides">
+        <summary>Guides</summary>
+        <ul>
+          <li><a href="./#guides">All guides</a></li>
+          <li><a href="hdr.html">HDR films</a></li>
+          <li><a href="banding.html">Banding</a></li>
+          <li><a href="upscaling.html">Upscaling</a></li>
+          <li><a href="artifacts.html">Blocky or noisy video</a></li>
+          <li><a href="judder.html">Judder and refresh rate</a></li>
+          <li><a href="youtube.html">YouTube and other sites</a></li>
+          <li><a href="older-gpu.html" aria-current="page">Laptops and older graphics cards</a></li>
+          <li><a href="sound.html">Surround sound</a></li>
+          <li><a href="shader-pack.html">Shaders for mpv</a></li>
+        </ul>
+      </details>
+      <a href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide.md">User guide</a>
+      <a class="out" href="https://github.com/luxacris/luxacris">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="./">Home</a><span aria-hidden="true">›</span><span aria-current="page">Laptops and older graphics cards</span>
+    </nav>
+    <article>
+      <h1>A laptop or an older graphics card</h1>
+      <p class="lead">Picture processing takes time on the graphics card for every frame. On a laptop or an older
+        card, a 4K film or a 60 fps video can need more than the card has. Then frames drop and the picture
+        stutters, and it is hard to tell which setting is to blame.</p>
+
+      <h2 id="fit">Fit to this GPU</h2>
+      <p>The first start compiles the picture options for your graphics card and measures what they cost
+        (<strong>Preparing for this GPU</strong>). On the PC it was measured on, that took about 20 seconds with
+        Vulkan and a minute with Direct3D 11; a slower or busy PC takes longer. <strong>Continue in the
+        background</strong> (<kbd>Esc</kbd>) closes it at once.</p>
+      <p>While a video plays, <strong>Fit to this GPU</strong> (Auto, the default) gives up steps only when the card
+        cannot keep up, in the order that loses the least quality first, until the frame fits: for example a lighter
+        Double model or Upscale in Double’s place, Restore’s colour cleanup, then all of Restore, and last Sharpen
+        and Deband. Each step taken shows in its row and in the I overlay, and is remembered for this card and
+        driver, so the next video of the same kind starts with it.</p>
+      <p>Where the card has room to spare (with matrix cores, on mains power, the energy saver off), Fit to this GPU
+        takes one step up: Double Max in place of Double Movie. <strong>Keep my choices</strong> never gives
+        anything up; if frames drop, the row says so.</p>
+      <a class="shot" href="post-processing.jpg">
+        <img src="post-processing.jpg" width="1280" height="720" loading="lazy"
+             alt="The player's Post-processing menu over a dusk sky: each row says what runs, and Fit to this GPU reads Auto.">
+      </a>
+
+      <h2 id="lighter">Lighter choices by hand</h2>
+      <ul>
+        <li><strong>Double Stream</strong> (Rescale pipeline ▸ Double model): about 40 % less GPU time than Double
+          Movie with Restore beside it. On clean video it keeps less detail and flickers more.</li>
+        <li>Fewer <strong>Pictures per second</strong> for Motion’s Partial and Smooth.</li>
+        <li><strong>Noise reduction</strong> off. Where Denoise is why another step was given up, its row says so,
+          for example “costs Double on this GPU”.</li>
+        <li>A preset’s <strong>Never step down</strong> keeps a step you care about, and its
+          <strong>Step-down ladder</strong> sets which steps Fit to this GPU may take, and in what order.</li>
+      </ul>
+
+      <h2 id="how">How to use it</h2>
+      <ol>
+        <li>Let <strong>Preparing for this GPU</strong> finish, or continue in the background.</li>
+        <li>Play a video and open <strong>Post-processing</strong>. The <strong>Fit to this GPU</strong> row says
+          “Auto”, or how many steps were taken, for example “Auto · 2 steps down”.</li>
+        <li>Press <kbd>I</kbd>: the overlay lists the steps given up and the time each frame takes against the time it
+          has.</li>
+      </ol>
+
+      <h2 id="needs">What it needs</h2>
+      <ul>
+        <li>A graphics card and driver with Vulkan or Direct3D 11. The player uses Vulkan, and Direct3D 11 where
+          Vulkan cannot start; the I overlay says which, and why.</li>
+        <li>The heavier steps need a fast card. Double Max needs Vulkan and matrix cores.</li>
+      </ul>
+
+      <h2 id="limits">Limits</h2>
+      <ul>
+        <li>The player was tested on one AMD graphics card. NVIDIA and Intel cards are expected to work but have not
+          been tested here (<a href="https://github.com/luxacris/luxacris/blob/main/COMPATIBILITY.md#gpus">Compatibility</a>).</li>
+        <li>Where no lighter step makes the frame fit, frames drop, nothing more is given up, and the row says so.</li>
+        <li>Steps for Sharpen and Deband are not remembered for the next video.</li>
+      </ul>
+
+      <h2 id="more">Related</h2>
+      <ul>
+        <li><a href="upscaling.html">Low-resolution video on a 4K screen</a></li>
+        <li><a href="judder.html">Judder, refresh rate and smooth motion</a></li>
+        <li><a href="artifacts.html">Blocky or noisy video</a></li>
+        <li>The user guide: <a href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide.md#presets">Presets</a> and <a href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide.md#preparing-a-step-for-this-gpu">Preparing a step for this GPU</a></li>
+      </ul>
+
+      <aside class="get">
+        <a class="download" href="https://github.com/luxacris/luxacris/releases/latest">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M11 3h2v10.2l4.3-4.3 1.4 1.4L12 17l-6.7-6.7 1.4-1.4 4.3 4.3V3ZM3 15h2v4h14v-4h2v6H3z"/>
+          </svg>
+          Download from GitHub
+        </a>
+        <small>Free and open source · Windows 10 and 11, 64-bit (x64)</small>
+      </aside>
+    </article>
+  </main>
+
+  <footer>
+    <p>No account or telemetry.</p>
+    <nav aria-label="Project">
+      <a href="https://github.com/luxacris/luxacris/blob/main/PRIVACY.md">Privacy</a>
+      <a href="https://github.com/luxacris/luxacris">Source code</a>
+      <a href="https://github.com/luxacris/luxacris/blob/main/CHANGELOG.md">Release history</a>
+    </nav>
+  </footer>
+</body>
+</html>

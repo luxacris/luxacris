@@ -15,7 +15,7 @@ them from drifting apart. Read this before adding, moving or splitting a doc.
 | `../ROADMAP.md` | what may come after 1.0, without dates | reference |
 | `../INSTALLER.md` | build, validate and sign an installer; publish an mpv security update | reference |
 | `../COMPATIBILITY.md` | the browser and GPU matrix, checks for another PC (code prints this name) | reference |
-| [../site/index.html](../site/index.html) | the static website, links to the current release and guides, and search metadata | entry |
+| [../site/index.html](../site/index.html) | the static website: the front page and a page for each problem the player answers, links to the current release and guides, and search metadata | entry |
 | [user-guide.md](user-guide.md) | the user manual for both players and the browser extension | manual |
 | [user-guide/install.md](user-guide/install.md) | install, the extension, yt-dlp and Deno, update, uninstall, run from source | manual |
 | [user-guide/troubleshooting.md](user-guide/troubleshooting.md) | where to look when something goes wrong; common problems | manual |
@@ -66,10 +66,18 @@ link. When two places disagree, the owner is right and the other place is fixed.
 
 ## Website
 
-Open [the home page](../site/index.html) locally to preview the site. The
-[Publish website workflow](../.github/workflows/pages.yml) publishes only `site/` when run manually
-on `main`. Use the stable release link so the next release needs no edit to the site. Keep the
-[guide index](../site/llms.txt) and the page's structured data consistent with the visible text and guides.
+Preview the site with a static server on `site/` (`python -m http.server 8000 -d site`, then
+`http://localhost:8000/`). The [Publish website workflow](../.github/workflows/pages.yml) publishes only
+`site/` when run manually on `main`. Use the stable release link so the next release needs no edit to the
+site. Keep the [guide index](../site/llms.txt) and each page's structured data consistent with the visible
+text and guides.
+
+Each page answers one problem and stands alone: what it looks like, what the player does, how to use it, what
+it needs and its limits, each claim as the user guide or a plugin page has it, with a link there. A new page
+goes into [the sitemap](../site/sitemap.xml) with the day it last changed (`lastmod`), into the guide index,
+onto the front page and into every page's Guides menu; [the site's tests](../tests/test_site.py) fail until it is.
+Links speak one language there, with no words added: yellow marks a link, the chevron "›" opens a page of the site
+(a tile's title carries it) and "↗" leaves the site; a link inside a sentence is underlined and carries neither.
 
 The marks are exact copies from [the brand directory](brand/). When replacing pictures, inspect the new files,
 update the [credits](dev/third-party.md) and follow [the picture checks](../tests/test_shipped_images.py).

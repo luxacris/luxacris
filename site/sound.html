@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Surround sound from a PC to a receiver or a TV – Lux Acris</title>
+  <meta name="description" content="Send Dolby and DTS to a receiver unchanged, turn multichannel sound into Dolby Digital for a TV that mishandles it, and keep a receiver from missing the start.">
+  <link rel="canonical" href="https://luxacris.com/sound.html">
+  <link rel="icon" type="image/png" sizes="16x16" href="breakout-16.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="breakout-32.png">
+  <link rel="icon" type="image/png" sizes="256x256" href="breakout-256.png">
+  <meta name="theme-color" content="#0f0f10">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://luxacris.com/sound.html">
+  <meta property="og:site_name" content="Lux Acris">
+  <meta property="og:title" content="Surround sound from a PC to a receiver or a TV – Lux Acris">
+  <meta property="og:description" content="Send Dolby and DTS to a receiver unchanged, turn multichannel sound into Dolby Digital for a TV that mishandles it, and keep a receiver from missing the start.">
+  <meta property="og:image" content="https://luxacris.com/preview.jpg">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="Lux Acris video player for Windows showing a hiker in the mountains.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="style.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {"@type": "ListItem", "position": 1, "name": "Home", "item": "https://luxacris.com/"},
+      {"@type": "ListItem", "position": 2, "name": "Surround sound", "item": "https://luxacris.com/sound.html"}
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header>
+    <a href="./"><img class="brand" src="breakout-lockup-dark.svg" width="144" height="40" alt="Lux Acris"></a>
+    <nav aria-label="Main">
+      <details class="guides">
+        <summary>Guides</summary>
+        <ul>
+          <li><a href="./#guides">All guides</a></li>
+          <li><a href="hdr.html">HDR films</a></li>
+          <li><a href="banding.html">Banding</a></li>
+          <li><a href="upscaling.html">Upscaling</a></li>
+          <li><a href="artifacts.html">Blocky or noisy video</a></li>
+          <li><a href="judder.html">Judder and refresh rate</a></li>
+          <li><a href="youtube.html">YouTube and other sites</a></li>
+          <li><a href="older-gpu.html">Laptops and older graphics cards</a></li>
+          <li><a href="sound.html" aria-current="page">Surround sound</a></li>
+          <li><a href="shader-pack.html">Shaders for mpv</a></li>
+        </ul>
+      </details>
+      <a href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide.md">User guide</a>
+      <a class="out" href="https://github.com/luxacris/luxacris">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="./">Home</a><span aria-hidden="true">›</span><span aria-current="page">Surround sound</span>
+    </nav>
+    <article>
+      <h1>Surround sound to a receiver or a TV</h1>
+      <p class="lead">A receiver plays a film’s Dolby or DTS track best as it is. Some TVs mishandle multichannel
+        sound sent as PCM. Some receivers drop the signal when the sound stops, and miss the first second when it
+        starts again. And late at night the loud scenes are too loud and the voices too quiet.</p>
+
+      <h2 id="what">What the player does</h2>
+      <p>In the local player’s <strong>Audio</strong> menu:</p>
+      <ul>
+        <li><strong>Passthrough (HDMI)</strong> sends Dolby Digital, Dolby Digital Plus, DTS, DTS-HD MA / DTS:X and
+          Dolby TrueHD / Atmos to the receiver unchanged, with a switch for each format.</li>
+        <li><strong>Encode to Dolby Digital</strong> turns multichannel sound into Dolby Digital for a TV that
+          mishandles multichannel PCM. Stereo and mono stay PCM.</li>
+        <li><strong>Speaker layout</strong>: Windows speaker setup by default, or Everything the device accepts,
+          Stereo, 5.1 surround or 7.1 surround.</li>
+        <li><strong>Keep receiver awake</strong> keeps a silent signal flowing, also while paused. <strong>Wait for
+          the receiver</strong> waits up to 2 s each time the device opens, for one that misses the start.</li>
+        <li><strong>Night mode</strong> (Light or Strong) evens out loud and quiet passages for listening at low
+          volume. Sound sent to a receiver as a bitstream is left to the receiver’s own night mode.</li>
+      </ul>
+      <p>Passthrough and Encode to Dolby Digital use the device in exclusive mode, which they turn on themselves.
+        Passthrough, encoding and Night mode are off by default.</p>
+
+      <h2 id="how">How to use it</h2>
+      <ol>
+        <li>Open the <strong>Audio</strong> menu (its button on the console). Its first line says what plays now.</li>
+        <li>With a receiver, turn on <strong>Passthrough (HDMI)</strong> and the formats it decodes.</li>
+        <li>With a TV that loses the surround channels or plays them wrong, turn on <strong>Encode to Dolby
+          Digital</strong>.</li>
+        <li>If the start of the sound goes missing, turn on <strong>Keep receiver awake</strong>.</li>
+        <li>Press <kbd>I</kbd>: the overlay’s Audio line shows what actually goes out.</li>
+      </ol>
+
+      <h2 id="needs">What it needs</h2>
+      <ul>
+        <li>An HDMI connection to a receiver or a TV that decodes the format you send.</li>
+        <li>Your own files in the local player.</li>
+      </ul>
+
+      <h2 id="limits">Limits</h2>
+      <ul>
+        <li>While the sound goes out as a bitstream, <strong>Sync video to the display</strong> does not run, and
+          its row says so.</li>
+        <li>The player’s volume and ReplayGain cannot change a bitstream: the receiver’s volume does.</li>
+        <li>In exclusive mode other apps cannot use the device. <strong>Release when paused</strong> lets them play
+          while the film is paused.</li>
+      </ul>
+
+      <h2 id="more">Related</h2>
+      <ul>
+        <li><a href="hdr.html">HDR films on an SDR screen or an HDR TV</a></li>
+        <li><a href="judder.html">Judder and the TV’s refresh rate</a></li>
+        <li>The user guide: <a href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide.md#audio">Audio</a></li>
+      </ul>
+
+      <aside class="get">
+        <a class="download" href="https://github.com/luxacris/luxacris/releases/latest">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M11 3h2v10.2l4.3-4.3 1.4 1.4L12 17l-6.7-6.7 1.4-1.4 4.3 4.3V3ZM3 15h2v4h14v-4h2v6H3z"/>
+          </svg>
+          Download from GitHub
+        </a>
+        <small>Free and open source · Windows 10 and 11, 64-bit (x64)</small>
+      </aside>
+    </article>
+  </main>
+
+  <footer>
+    <p>No account or telemetry.</p>
+    <nav aria-label="Project">
+      <a href="https://github.com/luxacris/luxacris/blob/main/PRIVACY.md">Privacy</a>
+      <a href="https://github.com/luxacris/luxacris">Source code</a>
+      <a href="https://github.com/luxacris/luxacris/blob/main/CHANGELOG.md">Release history</a>
+    </nav>
+  </footer>
+</body>
+</html>
