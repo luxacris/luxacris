@@ -49,9 +49,6 @@ def test_matrix_cores_on_vulkan_plain_on_direct3d_11_same_picture(tmp_path, monk
     make_clip(clip, 1280, 720, 8)
     settings = QSettings(str(tmp_path / "p.ini"), QSettings.Format.IniFormat)
     settings.setValue("rescale", False)     # Restore alone: no warm-up here, Double would compile in the player
-    # Screenshots are compared: Dither's error diffusion turns its pattern with every render (a screenshot is
-    # one), so the picture gets libplacebo's static blue noise
-    settings.setValue("dither", "static")
     window = PlayerWindow(str(clip), settings=settings)
     responses, errors = {}, []
     window.backend.error.connect(errors.append)

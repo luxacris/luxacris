@@ -18,12 +18,22 @@ from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
 
 import golden_frames as G
-from luxacris import gpu_api
+from luxacris import browser_protocol, config, gpu_api
 from luxacris.app import PlayerWindow
 from luxacris.user_shaders import descriptions
 from conftest import effects, gpu_rejects
 
 pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(autouse=True)
+def still_dither(monkeypatch):
+    """Screenshots here are compared for equality, and each dither the menu offers turns its pattern with every
+    render (a screenshot is one): libplacebo's static blue noise, Compare's, is a choice again in these tests,
+    and open_window saves it."""
+    monkeypatch.setitem(config.DITHERS, "Blue noise · static", "static")
+    monkeypatch.setitem(config.FOLDED_CHOICES, "dither", {})    # a saved static is read as itself
+    monkeypatch.setitem(browser_protocol.PICTURE, "dither", tuple(config.DITHERS))      # and is a choice offered
 
 
 def make_clip(path, w, h, bits, frames=72, *, twins=False):
@@ -51,9 +61,7 @@ def open_window(app, clip, tmp_path, rescale=False):
     # Denoise alone by default: with Rescale on, this 640x360 clip runs Double → Upscale at 5x, and a
     # one-code difference between two pictures may come out as two
     settings.setValue("rescale", rescale)
-    # Screenshots are compared for equality: Dither's error diffusion turns its pattern with every render
-    # (a screenshot is one), so the picture gets libplacebo's static blue noise
-    settings.setValue("dither", "static")
+    settings.setValue("dither", "static")       # still_dither
     window = PlayerWindow(str(clip), settings=settings)
     responses, errors, restarts = {}, [], []
     window.backend.error.connect(errors.append)
@@ -83,6 +91,7 @@ def open_window(app, clip, tmp_path, rescale=False):
     def shot(name):
         """The window's picture as mpv renders it now (a redraw)."""
         path = tmp_path / f"{name}.png"
+        assert window.dither_method == "static", window.dither_status      # two renders, one pattern
         request = window.backend.command("screenshot-to-file", str(path), "window")
         wait(lambda: request in responses, 60)
         assert responses[request].get("error") == "success", responses[request]
