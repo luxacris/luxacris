@@ -52,7 +52,8 @@ class YoutubeResume:
         self.video = None
         self.resumed = 0
         self.sample = None
-        self.pending_seek = None  # (outstanding request ID, command, position before the seek)
+        self.clock = None   # mpv's last time-pos (the window shows a seek's target meanwhile: seek_toward)
+        self.pending_seek = None  # (outstanding request ID, command, mpv's position before the seek)
         window.backend.seek_sent.connect(self.seek_sent)
 
     def choose(self, source, position, history):
@@ -105,7 +106,7 @@ class YoutubeResume:
 
     def seek_sent(self, request, command):
         if self.video and self.window.loaded:
-            self.pending_seek = (request, command, self.window.position)
+            self.pending_seek = (request, command, self.clock)
 
     def seek_event(self, message):
         request, command, origin = self.pending_seek
@@ -140,6 +141,9 @@ class YoutubeResume:
                 self.save()
 
     def observe(self, seconds):
+        if seconds == self.clock:
+            return
+        self.clock = seconds
         if self.video and seconds is not None and self.window.loaded and not self.window.paused:
             self.sample = seconds
 
@@ -374,7 +378,7 @@ class SourceMixin:
             self.status.setText("Waiting for mpv…")
             return
         self._parked = False
-        position = self.position if resume else start_position
+        position = self.shown_position() if resume else start_position     # where the viewer is going
         if self.youtube_resume:
             self.youtube_resume.pending_seek = None
             if not resume:

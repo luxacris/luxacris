@@ -15,6 +15,7 @@ from luxacris.backend import MpvBackend
 from luxacris.local_addresses import HeaderError, check_headers, header_options, stripped
 from test_local_player import AUDIO, loadfile, make_window, qapp  # noqa: F401
 from test_local_ytdlp import all_text, copies, rows, values  # noqa: F401 (copies: a fixture)
+from test_seek_target import ends
 
 
 def logged(window, text):
@@ -198,7 +199,8 @@ def test_a_live_stream_reads_live_and_go_to_live_goes_back_to_its_edge(tmp_path,
         assert window.total.text() == '−0:20'
         fake.clear()
         streams(window).go_live()
-        assert ('seek', -6.0, 'absolute') in fake.calls
+        assert ('seek', window.duration - 6.0, 'absolute+exact') in fake.calls
+        assert window.total.text() == 'Live'              # where the viewer is going: the picture is still 20 s behind
         # A stream that is not live has its duration, and End does nothing there.
         pages[f'{HOST}/show/v1080.m3u8'] = VOD
         window.open_stream(MASTER)
@@ -230,7 +232,7 @@ def test_a_live_dash_stream_counts_its_own_part_length(tmp_path, monkeypatch, se
         assert window.total.text() == '−0:45'
         fake.clear()
         streams(window).go_live()
-        assert ('seek', -30.0, 'absolute') in fake.calls
+        assert ('seek', window.duration - 30.0, 'absolute+exact') in fake.calls
     finally:
         window.close()
 
@@ -500,7 +502,13 @@ def test_a_pages_live_video_is_live_while_its_tag_says_so(tmp_path, monkeypatch)
         assert window.total.text() == '−0:20'
         fake.clear()
         streams(window).go_live()
-        assert ('seek', -12.0, 'absolute') in fake.calls     # 3 parts of 4 s (mpv has not said what it opened)
+        assert ('seek', window.duration - 12.0, 'absolute+exact') in fake.calls     # 3 parts of 4 s (mpv has not said what it opened)
+        ends(window, fake)
+        duration, window.duration = window.duration, 0.0     # mpv has no duration yet: no seek (it would be the start)
+        fake.clear()
+        streams(window).go_live()
+        assert fake.named('seek') == [] and fake.calls[-1][:2] == ('show-text', 'Live point not known yet')
+        window.duration = duration
         page_live(window, None)                              # the tag went: live no longer
         assert not local_addresses.is_live(window) and window.total.text() == '0:30'
         window.close_file()
@@ -607,9 +615,8 @@ def test_a_pages_live_video_takes_its_part_length_from_the_manifest_mpv_opened(t
         assert streams(window).target() == 4.0                              # until it answers
         fake.reply(window, 'stream-open-filename', address)
         fake.reply(window, 'track-list', tracks, error)
-        fake.clear()
-        streams(window).go_live()
-        assert ('seek', -3 * seconds, 'absolute') in fake.calls, address
+        streams(window).go_live()      # the target of the seek that runs (the first go to live's), or its own
+        assert window.shown_position() == window.duration - 3 * seconds, address
 
     def said(text):
         return logged(window, f'Player: stream: {text}')
@@ -627,7 +634,7 @@ def test_a_pages_live_video_takes_its_part_length_from_the_manifest_mpv_opened(t
         assert 'Player: stream: parts of 2 s, as its manifest says' in window.log_window.text()
         fake.clear()
         streams(window).go_live()
-        assert ('seek', -6.0, 'absolute') in fake.calls
+        assert ('seek', window.duration - 6.0, 'absolute+exact') in fake.calls
         monkeypatch.setattr(local_ytdlp.feature_of(window), 'quality', '720')
         opened(f'{HOST}/live/master.m3u8', 6.0)              # the highest bandwidth's playlist, whatever Quality says
         fetched = len(seen)
@@ -1549,11 +1556,12 @@ def test_a_quality_change_reopens_the_playing_page_where_it_is(tmp_path, monkeyp
         window._event({'event': 'property-change', 'name': 'track-list', 'data': AUDIO})
         window._event({'event': 'property-change', 'name': 'time-pos', 'data': 75.5})
         assert window.loaded
+        window.seek_to(120.0)                       # a seek runs
         fake.clear()
         f.set_quality('720')
         command = loadfile(fake)
-        # the same page, where it was, its tracks kept, with the new format (mpv's own, given before it)
-        assert command is not None and command[1] == page and command[4]['start'] == '75.5', fake.calls
+        # the same page, where the viewer is going, its tracks kept, with the new format (mpv's own, given before it)
+        assert command is not None and command[1] == page and command[4]['start'] == '120.0', fake.calls
         assert command[4]['aid'] == '1'
         assert dict(fake.sets())['ytdl-format'] == local_ytdlp.ytdlp.format_for('720')
         assert window.status.text() == 'Changing quality…'
@@ -1590,11 +1598,12 @@ def test_a_quality_change_reopens_a_playlist_entry_at_its_place(tmp_path, monkey
         expanded(window, 1)
         window.backend.current_entry = 4
         window._event({'event': 'property-change', 'name': 'time-pos', 'data': 12.25})
+        window.seek_to(30.5)                        # a seek runs: the place is where the viewer is going
         fake.clear()
         f.set_quality('1080')
         # mpv opens the entry again itself (not the page: its playlist stays), the script at this place once
         assert ('playlist-play-index', 'current') in fake.calls and loadfile(fake) is None, fake.calls
-        resume = fake.calls.index(('set_property', 'user-data/luxacris/ytdlp-resume', {'entry': 4, 'start': 12.25}))
+        resume = fake.calls.index(('set_property', 'user-data/luxacris/ytdlp-resume', {'entry': 4, 'start': 30.5}))
         assert resume < fake.calls.index(('playlist-play-index', 'current'))
         # its start-file: the same play for Fit to this GPU, said as a change of quality; asking as it starts, it gets
         # the new format

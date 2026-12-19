@@ -533,7 +533,7 @@ def _number(value):
 def chapter_marks(chapter_list, duration):
     """mpv ``chapter-list`` as [{'start', 'end', 'title', 'index'}] in mpv's order.
 
-    ``index`` is the mpv chapter index (``set chapter <index>``). Entries without a
+    ``index`` is mpv's chapter index (its ``chapter`` property; a chapter is chosen by a seek to its ``start``). Entries without a
     usable time are skipped; ``end`` is the next start, or the duration for the last.
     """
     if not isinstance(chapter_list, list):

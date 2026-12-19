@@ -2752,6 +2752,8 @@ def test_a_paused_seek_waits_for_the_peer_and_releases_after_its_frame(window, b
     browser._playback.grant()
     assert any(c[0] == 'seek' for c in window.fake.calls) and not peer.start_renderer()
     browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    browser._event({'request_id': browser._moves[0].request, 'error': 'success'})
+    browser._event({'event': 'seek'})
     assert not peer.start_renderer()
     browser._event({'event': 'playback-restart'})
     assert peer.start_renderer()
@@ -2959,23 +2961,78 @@ def test_the_planners_record_lock_does_not_hold_play(browser, window):
         lock.release()
 
 
-@pytest.mark.parametrize('second', ['seek', 'frame-step'])
-def test_two_paused_frame_requests_each_own_their_completion(browser, window, second):
-    browser.loaded = True
+def paused_at(browser, seconds):
+    browser.loaded, browser.duration = True, 600.0
     browser.set_load_pause(True)
     browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
-    first = browser.backend.command('seek', 1)
-    cmd = ('frame-step',) if second == 'frame-step' else ('seek', 2)
-    last = browser.backend.command(*cmd)
+    browser._event({'event': 'property-change', 'name': 'time-pos', 'data': seconds})
+
+
+@pytest.mark.parametrize('second', ['seek', 'back step'])
+def test_playback_keeps_the_renderer_until_the_viewers_moves_have_ended(browser, window, second):
+    """Paused, a seek and then another seek or a back step: mpv runs them one after the other (their owner,
+    PlayerWindow.seek_toward) and playback keeps the renderer until the last has ended, refused or not; a late answer
+    of the first is no answer of the second."""
+    paused_at(browser, 0.0)
+    browser.seek_to(1.0)
+    first = browser._moves[0].request
+    browser.seek_to(2.0) if second == 'seek' else browser.frame_step(False)
+    cmd = ('seek', 2.0, 'absolute+exact') if second == 'seek' else ('frame-back-step',)
     assert cmd not in window.fake.calls
+    browser._event({'request_id': first, 'error': 'success'})
+    browser._event({'event': 'seek'})
     browser._event({'event': 'playback-restart'})
     peer = gpu_prepare.Playback(browser.rca_warmup.cache)
     assert cmd in window.fake.calls and not peer.start_renderer()
     browser._event({'request_id': first, 'error': 'invalid parameter'})
     assert not peer.start_renderer()
-    browser._event({'request_id': last, 'error': 'invalid parameter'})
+    browser._event({'request_id': browser._moves[0].request, 'error': 'invalid parameter'})
     assert peer.start_renderer()
     peer.end()
+
+
+def test_a_forward_frame_step_keeps_the_renderer_until_mpv_answers_and_the_seek_after_it_follows(browser, window):
+    """mpv's forward frame step plays one frame and pauses again, with no playback-restart, and promises neither (at
+    the end it changes nothing): the step keeps the renderer until mpv's answer only, and a seek asked after it goes
+    then."""
+    paused_at(browser, 10.0)
+    peer = gpu_prepare.Playback(browser.rca_warmup.cache)
+    browser.frame_step(True)
+    step = browser._moves[0].request
+    browser.seek_to(2.0)
+    assert ('frame-step',) in window.fake.calls and ('seek', 2.0, 'absolute+exact') not in window.fake.calls
+    assert not peer.start_renderer()
+    browser._event({'request_id': step, 'error': 'success'})
+    assert ('seek', 2.0, 'absolute+exact') in window.fake.calls and not peer.start_renderer()
+    browser._event({'request_id': browser._moves[0].request, 'error': 'success'})
+    browser._event({'event': 'seek'})
+    browser._event({'event': 'playback-restart'})
+    assert peer.start_renderer()
+    peer.end()
+    browser.frame_step(True)
+    browser._event({'request_id': browser._moves[0].request, 'error': 'success'})    # and nothing more
+    peer = gpu_prepare.Playback(browser.rca_warmup.cache)
+    assert not browser.seek_pending() and peer.start_renderer()
+    peer.end()
+
+
+def test_a_park_ends_the_viewers_seek_held_for_the_renderer(browser, window):
+    """The browser takes its video back while a seek waits for the renderer: the seek is dropped with the session's
+    commands, and nothing of it is sent later; the clock is the picture's."""
+    paused_at(browser, 100.0)
+    peer = gpu_prepare.Playback(browser.rca_warmup.cache)
+    assert peer.start_renderer()
+    try:
+        window.fake.clear()
+        browser.seek_to(500.0)
+        assert browser.shown_position() == 500.0 and browser._playback.commands and not window.fake.named('seek')
+        browser.park()
+        assert not browser._playback.commands and not window.fake.named('seek')
+        assert not browser.seek_pending() and browser.shown_position() == browser.position == 100.0
+    finally:
+        peer.end()
+    browser._playback.grant()
+    assert not window.fake.named('seek')
 
 
 def test_replacing_a_load_waits_for_the_new_files_frame(browser):

@@ -209,7 +209,6 @@ class LocalPlayerWindow(PlayerWindow):
         self._neighbor_token = 0
         self._neighbors_found.connect(self._neighbors_done)
         self._subtitle_chosen = None   # (sid, external path) requested for this file, or None to follow the mode
-        self._announce_chapter = False
         self._local_closed = False
         self.save_timer = QTimer(self)
         self.save_timer.setInterval(self.SAVE_INTERVAL_MS)
@@ -1338,20 +1337,11 @@ class LocalPlayerWindow(PlayerWindow):
     def chapter_menu(self):
         return [{**c, "selected": c["index"] == self.chapter_index} for c in self.chapter_items]
 
-    def select_chapter(self, index):
-        if not self.loaded or not self.chapter_items:
-            return
-        self._announce_chapter = True
-        self.backend.set("chapter", int(index))
-
-    def step_chapter(self, step):
-        if not self.loaded:
-            return
-        if not self.chapter_items:
-            self.show_text("No chapters")
-            return
-        self._announce_chapter = True
-        self.backend.command("add", "chapter", step)
+    def past_last_chapter(self):
+        """Next chapter in the last one goes to the end, as mpv's (keep-open: its last frame); nowhere while the end
+        is not known."""
+        if self.duration > 0:
+            self.seek_toward(self.duration)
 
     def _chapter_text(self):
         items = self.chapter_items
@@ -1937,12 +1927,6 @@ class LocalPlayerWindow(PlayerWindow):
             long += " · default device"   # a chosen device is already named
         return f"{name} · {long}" if name and track else long
 
-    def _show_frame(self):
-        if self._local_closed:
-            self._frame_back = False
-            return
-        super()._show_frame()
-
     # ------------------------------------------------------------ up next (player_next counts down)
     def _start_up_next(self):
         if self.up_next_target or not self.autoplay_next or local_queue.scanning(self):
@@ -2448,7 +2432,6 @@ class LocalPlayerWindow(PlayerWindow):
             self._start_clock_wait()
         super()._mpv_message(message)
         if event == "start-file":
-            self._frame_back = False
             self.unpause_waiting = False  # a new file drops any deferred unpause
             self._take_shared_sound()
         elif event == "file-loaded":
@@ -2583,11 +2566,6 @@ class LocalPlayerWindow(PlayerWindow):
             self._update_chapters()
         elif name == "chapter":
             self.chapter_index = data if isinstance(data, int) and not isinstance(data, bool) else None
-            if self._announce_chapter:
-                self._announce_chapter = False
-                text = self._chapter_text()
-                if text:
-                    self.show_text(text)
         elif name == "pause" and not data:
             self.unpause_waiting = False  # playing: nothing is waiting any more
         elif name == "pause" and data and self.loaded:

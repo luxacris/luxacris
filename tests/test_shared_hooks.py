@@ -110,6 +110,7 @@ def test_base_key_action_map_and_modifiers(tmp_path, monkeypatch):
         assert window.key_action(K.Key_M, none).__func__ is PlayerWindow.toggle_mute
         assert window.key_action(K.Key_B, none).__func__ is PlayerWindow.toggle_compare
         assert window.key_action(K.Key_S, none).__func__ is PlayerWindow.cycle_subtitles
+        window.position, window.duration = 100.0, 600.0
         window.key_action(K.Key_Left, none)()
         window.key_action(K.Key_Right, none)()
         window.key_action(K.Key_J, none)()
@@ -117,10 +118,12 @@ def test_base_key_action_map_and_modifiers(tmp_path, monkeypatch):
         window.key_action(K.Key_Left, M.ControlModifier)()
         window.key_action(K.Key_Right, M.ControlModifier)()
         window.key_action(K.Key_5, none)()
-        assert calls == [('seek', -5, 'relative+exact'), ('seek', 5, 'relative+exact'),
-                         ('seek', -10, 'relative+exact'), ('seek', 10, 'relative+exact'),
-                         ('seek', -60, 'relative+exact'), ('seek', 60, 'relative+exact'),
-                         ('seek', 50, 'absolute-percent+exact')]       # every seek lands on the time asked
+        # every seek lands on the time asked (no request is made here: none runs, and each is from where the
+        # picture is)
+        assert calls == [('seek', 95.0, 'absolute+exact'), ('seek', 105.0, 'absolute+exact'),
+                         ('seek', 90.0, 'absolute+exact'), ('seek', 110.0, 'absolute+exact'),
+                         ('seek', 40.0, 'absolute+exact'), ('seek', 160.0, 'absolute+exact'),
+                         ('seek', 300.0, 'absolute+exact')]
 
         calls.clear()
         assert press(window, K.Key_Space) is True
@@ -550,7 +553,8 @@ def test_the_youtube_window_has_the_standalone_keys_and_osd_texts(tmp_path, monk
         # Subtitles: C turns them off and back on with the last track; S steps through them,
         # named as the gear menu names them (subtitles.subtitle_menu), $ kept literal.
         window.account_language = 'en'
-        window._tracks([{'id': 1, 'type': 'sub', 'lang': 'en', 'title': 'English'},
+        window._tracks([{'id': 1, 'type': 'video', 'selected': True},
+                        {'id': 1, 'type': 'sub', 'lang': 'en', 'title': 'English'},
                         {'id': 2, 'type': 'sub', 'lang': 'de', 'title': 'German $1'}])
         press('C')
         assert window.subtitles.currentData() == 1 and shown[-1] == 'Subtitles: English'
@@ -580,15 +584,21 @@ def test_the_youtube_window_has_the_standalone_keys_and_osd_texts(tmp_path, monk
         before = list(calls)
         press('PgDown')
         assert calls == before, 'past the last chapter a stream keeps playing'
-        # Frames: the frame number and the precise time.
+        # Frames: the frame number and the precise time, once mpv shows the step's frame (mpv answers each request
+        # from here)
+        ids = iter(range(10 ** 6, 2 * 10 ** 6))
+        monkeypatch.setattr(window.backend, 'command', lambda *args: calls.append(args) or next(ids))
         press('.')
         assert calls[-1] == ('frame-step',)
-        window._show_frame()
+        window._event({'request_id': window._moves[0].request, 'error': 'success'})
+        window._event({'event': 'property-change', 'name': 'pause', 'data': True})      # paused after its frame
         assert shown[-1] == 'Frame 1250 · 0:00:52.125'
         press(',')
-        assert calls[-1] == ('frame-back-step',) and shown[-1] == 'Stepping back…' and window._frame_back
+        assert calls[-1] == ('frame-back-step',) and shown[-1] == 'Stepping back…'
+        window._event({'request_id': window._moves[0].request, 'error': 'success'})
+        window._event({'event': 'seek'})
         window._event({'event': 'playback-restart'})
-        assert shown[-1] == 'Frame 1250 · 0:00:52.125' and not window._frame_back
+        assert shown[-1] == 'Frame 1250 · 0:00:52.125' and not window.seek_pending()
         # Nothing acts while no video plays.
         window.loaded = False
         calls.clear()
@@ -761,6 +771,7 @@ def test_new_youtube_keys_leave_focused_fields_and_sliders_alone(tmp_path, monke
     window, calls = make_window(tmp_path, monkeypatch)
     try:
         window.loaded = True
+        window.position, window.duration = 100.0, 600.0
         K = Qt.Key
         keys = (K.Key_0, K.Key_5, K.Key_9, K.Key_S, K.Key_J, K.Key_L, K.Key_Home, K.Key_Up, K.Key_Down)
         volume = window.volume.value()
@@ -773,8 +784,8 @@ def test_new_youtube_keys_leave_focused_fields_and_sliders_alone(tmp_path, monke
         assert calls == [] and window.volume.value() == volume
         for key in (K.Key_5, K.Key_J, K.Key_L):
             assert press(window, key, focus=window.seek) is True, key
-        assert calls == [('seek', 50, 'absolute-percent+exact'), ('seek', -10, 'relative+exact'),
-                         ('seek', 10, 'relative+exact')]
+        assert calls == [('seek', 300.0, 'absolute+exact'), ('seek', 90.0, 'absolute+exact'),
+                         ('seek', 110.0, 'absolute+exact')]
     finally:
         window.close()
 

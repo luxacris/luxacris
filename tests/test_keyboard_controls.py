@@ -51,16 +51,28 @@ def test_focused_controls_seek_and_space_stays_play_pause(tmp_path, monkeypatch)
         calls.clear()
         window.seek.setValue(5000)  # Playback position updates must not seek back.
         assert calls == []
+        sent = []
+
+        def command(*args):         # mpv takes each request from here
+            calls.append(args)
+            sent.append(args)
+            return len(sent)
+        monkeypatch.setattr(window.backend, 'command', command)
         for key in (Qt.Key.Key_End, Qt.Key.Key_Home, Qt.Key.Key_Right, Qt.Key.Key_PageUp):
             calls.clear()
             QTest.keyClick(window.seek, key)
             assert calls == [('seek', window.seek.value() / 10000 * 120, 'absolute+exact')]
+            window._event({'request_id': len(sent), 'error': 'success'})       # mpv lands it
+            window._event({'event': 'seek'})
+            window._event({'event': 'property-change', 'name': 'time-pos', 'data': calls[0][1]})
+            window._event({'event': 'playback-restart'})
         calls.clear()
+        start = window.position
         wheel = QWheelEvent(QPointF(10, 8), QPointF(window.seek.mapToGlobal(QPoint(10, 8))),
                             QPoint(), QPoint(0, 120), Qt.MouseButton.NoButton,
                             Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
         QApplication.sendEvent(window.seek, wheel)
-        assert calls == [('seek', 10, 'relative+exact')]     # the wheel over the seek bar: up is 10 s on
+        assert calls == [('seek', start + 10, 'absolute+exact')]     # the wheel over the seek bar: up is 10 s on
 
         focus[0] = window.video
         calls.clear()

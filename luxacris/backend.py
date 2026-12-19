@@ -125,6 +125,8 @@ RESAMPLER = ("--audio-swresample-o=filter_size=512,kaiser_beta=14", "--audio-res
 OBSERVED = ("video-sync", "time-pos", "duration", "pause", "sid", "media-title", "force-media-title",
             "metadata/by-key/title", "video-params",
             "hwdec-current", "paused-for-cache", "eof-reached", "container-fps",
+            # Where mpv can seek (PlayerWindow.seek_toward): anywhere, or only within its cache
+            "seekable", "partially-seekable",
             # Bitrate signals for Auto debanding and artifact removal:
             # mpv's measured video bitrate and the file size.
             "video-bitrate", "file-size",

@@ -197,7 +197,7 @@ class EventsMixin:
         when a file is closed, so that without a video the rows read as settings only. Each part's own
         state is forgotten by that part (`_forget_video_<part>`, or its `_init_` part run again: `_init_video`);
         the display status last, as it reads them."""
-        self._frame_back = False
+        self.end_seeks()
         self._init_video()
         self.display.el_composed = False   # this file's passes have not been read yet
         self.display.hdr10plus_seen = False   # nor its frames' HDR10+
@@ -227,14 +227,13 @@ class EventsMixin:
     def _mpv_message(self, message):
         if self.youtube_resume and self.youtube_resume.pending_seek is not None:
             self.youtube_resume.seek_event(message)
+        self._seek_event(message)
         request = message.get("request_id")
         if request is not None and request in self._requests:
             callback = self._requests.pop(request)
             callback(message.get("data") if message.get("error") == "success" else None)
             return
         event = message.get("event")
-        if event == "playback-restart" and self._frame_back:
-            self._show_frame()
         if event == "playback-restart":
             self._motion_restart()
             self._frame_restarted()
@@ -333,22 +332,23 @@ class EventsMixin:
                 # quality change or return to the browser does not jump to 0.
                 if self.loading:
                     return
-                if self.youtube_resume and data != self.position:
+                if self.youtube_resume:
                     self.youtube_resume.observe(data)
-                self.position = float(data or 0)
-                self.follow_chapter()
+                self.position = float(data or 0)    # where the picture is (the time shown: shown_position)
                 self._stages_rendered(shown=True)   # a new frame shown: the 32-bit output stages' check counts it
-                if not self.seek.isSliderDown():
-                    self.seek.setValue(int(self.position / self.duration * 10000) if self.duration else 0)
+                self._show_position()
             elif prop == "duration":
                 if self.loading and data is None:
                     return
                 self.duration = float(data or 0)
                 self.show_chapter_marks()
                 self.seek.setEnabled(self.duration > 0 and not self.loading)
-                if not self.seek.isSliderDown():
-                    self.seek.setValue(int(self.position / self.duration * 10000) if self.duration else 0)
+                self._show_position()
                 self._video_format_changed()    # file size / duration is Auto's bitrate of last resort
+            elif prop == "seekable":
+                self.seekable = data
+            elif prop == "partially-seekable":
+                self.partly_seekable = data
             elif prop == "pause":
                 if self.paused and not data:
                     self._tier_rendering_again()
@@ -517,14 +517,22 @@ class EventsMixin:
             self.presets.fields_known()     # a field a rule asks about, known late: the rules choose again
             self._show_clock()
 
+    def _show_position(self):
+        """The seek bar and the chapter playing where the viewer is going (shown_position); a dragged handle stays
+        under the pointer."""
+        self.follow_chapter()
+        if not self.seek.isSliderDown():
+            self.seek.setValue(int(self.shown_position() / self.duration * 10000) if self.duration else 0)
+
     def _show_clock(self):
-        """The console's two clocks, either side of the seek bar: elapsed, then the duration.
-        Both are as wide as the longer of the two, so the seek bar holds still."""
-        self.time.setText(clock_text(self.position))
+        """The console's two clocks, either side of the seek bar: elapsed (where the viewer is going: shown_position),
+        then the duration. Both are as wide as the longer of the two, so the seek bar holds still."""
+        shown = self.shown_position()
+        self.time.setText(clock_text(shown))
         total = getattr(self, "total", None)
         if total is not None:
             total.setText(clock_text(self.duration))
-            self.controls.fit_clocks(clock_text(max(self.duration or 0, self.position or 0)))
+            self.controls.fit_clocks(clock_text(max(self.duration or 0, shown or 0)))
 
     def _init_video(self):
         """The video's own facts, as mpv reports them: none on a new window (PlayerWindow.__init__) and
@@ -538,6 +546,8 @@ class EventsMixin:
         # media_tracks, duration and video_fps)
         self.file_size = 0
         self.stream_bitrate = 0.0     # the selected yt-dlp format's video bitrate
+        # Whether mpv can seek it anywhere, or only within what its cache holds (seek_toward); None until mpv says
+        self.seekable = self.partly_seekable = None
 
     def _init_renderer(self):
         """The renderer's facts on a new window (PlayerWindow.__init__): as the window's mpv last reported them,
@@ -593,6 +603,7 @@ class EventsMixin:
         file, which a renderer restart must not reload (network, the restart budget)."""
         self._parked = True
         self.forget_resume()
+        self.end_seeks()
 
     DRIVER_RESET = "The display driver reset"   # _restart_mpv's `what` for a GPU device loss
 
@@ -615,12 +626,13 @@ class EventsMixin:
         self.restart_pending = True
         self._restart_generation = self.backend.generation
         resume = bool(self.source) and (self.loaded or self.loading) and not self._parked
-        self._resume = ({"source": self.reopened_source(), "position": self.position, "paused": self.viewer_paused}
-                        if resume else None)
+        self._resume = ({"source": self.reopened_source(), "position": self.shown_position(),
+                         "paused": self.viewer_paused} if resume else None)
+        self.end_seeks()                # they ran in the mpv that is replaced
         self.cancel_switch_hold()
         serial = (self.renderer_notice[0] + 1) if self.renderer_notice else 1
         self._notice_base = f"{what} at {time.strftime('%H:%M')}. The player restarted its video renderer."
-        text = (self._notice_base[:-1] + f" and is resuming at {clock_text(self.position)}; "
+        text = (self._notice_base[:-1] + f" and is resuming at {clock_text(self._resume['position'])}; "
                 "frames in between are not shown.") if resume else self._notice_base
         self.renderer_notice = (serial, text)
         self._notice_osd = text if resume else None

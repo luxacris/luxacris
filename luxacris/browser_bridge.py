@@ -177,10 +177,6 @@ class BrowserBridge(QObject):
         window.backend.ready.connect(self._ready)
         window.backend.event.connect(self._event)
         self.buffering = False      # mpv waits for the network (paused-for-cache): the page clock stops
-        # (target, time.monotonic(), playback restarted) of the last page seek, until mpv reports it.
-        self.seeking = None
-
-    SEEK_HOLD_S = 5
 
     def _listen(self, name):
         """Serve `name`, holding the pipe's first instance, this user's alone (local_pipes):
@@ -204,9 +200,7 @@ class BrowserBridge(QObject):
         if name == "property-change" and event.get("name") == "paused-for-cache":
             self.buffering = bool(event.get("data"))
         elif name in ("start-file", "end-file"):
-            self.buffering, self.seeking = False, None
-        elif name == "playback-restart" and self.seeking:
-            self.seeking = (*self.seeking[:2], True)
+            self.buffering = False
         if name == 'property-change' and event.get('name') == 'pause' and event.get('data') is False:
             self.host_hold = False
         if name == 'start-file':
@@ -233,7 +227,7 @@ class BrowserBridge(QObject):
                 journal.event(summary)
                 self.window.log_window.add(summary)
 
-        if name in ('file-loaded', 'start-file', 'end-file', 'playback-restart') or (
+        if name in ('file-loaded', 'start-file', 'end-file', 'playback-restart') or 'request_id' in event or (
                 name == 'property-change' and event.get('name') in ('eof-reached', 'time-pos', 'duration', 'storyboard')):
             if self.watcher and (self.last_end or self.window.display.at_end):
                 self._send_end()
@@ -371,20 +365,11 @@ class BrowserBridge(QObject):
 
     def _play(self):
         if self.window.page_end() == 'finished':
-            self.window.backend.command("seek", 0, "absolute+exact")
+            self.window.seek_to(0.0)
         self.window.unpause()
 
-    def _seek_target(self):
-        if self.seeking:
-            target, since, restarted = self.seeking
-            if (restarted and abs(self.window.position - target) < 3) or time.monotonic() - since > self.SEEK_HOLD_S:
-                self.seeking = None
-            else:
-                return target
-        return None
-
     def _send_end(self):
-        if self._seek_target() is not None:
+        if self.window.seek_pending():
             return  # the old frame still shows while an exact seek is rendering
         end = self.window.page_end() if self.page_video == self._source_video() and not self.pending_open else ''
         if end in END_NOTES and end != self.last_end and self.overlay.mode == 'detached':
@@ -537,7 +522,7 @@ class BrowserBridge(QObject):
         w = self.window
         error = self.last_error or self.overlay.error
         state = {"ok": True, "protocol": PROTOCOL, "video": self._source_video(), "loaded": w.loaded, "loading": w.loading or bool(self.pending_open),
-                "position": w.position, "duration": w.duration, "paused": w.viewer_paused,
+                "position": w.shown_position(), "duration": w.duration, "paused": w.viewer_paused,
                 "mediaControls": local_shell.media_controls_enabled(), "mediaTitle": self._media_title(),
                 "mediaButtons": self.track_buttons, "mediaWatching": self.watcher is not None,
                 "speed": w.speed.value(), "error": error,
@@ -586,12 +571,11 @@ class BrowserBridge(QObject):
         state['endNote'] = END_NOTES.get(state['end'], '')
         if self.page_video == state['video'] and self.play_id:
             state['playId'] = self.play_id
-        # Hold an exact seek's target until mpv restarts near it. An old EOF meanwhile belongs
-        # to the frame we left, just as on the playback change sent to the tab.
-        target = self._seek_target()
-        state["seeking"] = target is not None
-        if target is not None:
-            state.update(position=target, end='', endNote='')
+        # A seek or frame step of the viewer's runs: the position is where it goes (PlayerWindow.shown_position), and
+        # an old EOF meanwhile belongs to the frame we left, just as on the playback change sent to the tab.
+        state["seeking"] = w.seek_pending()
+        if state["seeking"]:
+            state.update(end='', endNote='')
         return state
 
     def state(self, known_revision=None, known_menu=None, page=None, page_revision=None, older=False):
@@ -857,7 +841,6 @@ class BrowserBridge(QObject):
                     self._play()
             elif action == "seek":
                 self.window.seek_to(message["value"])
-                self.seeking = (message["value"], time.monotonic(), False)
             elif action == "speed":
                 self.window.speed.setValue(message["value"])
             elif action == "compare":
@@ -883,8 +866,6 @@ class BrowserBridge(QObject):
             elif action == "page":
                 page = message["value"]
             elif action == "key":
-                if message["value"] == "start_over":     # the page clock waits for the frame at 0
-                    self.seeking = (0.0, time.monotonic(), False)
                 self.window.key_callback(message["value"], None)()
             elif action in ("quality", "subtitle"):
                 w = self.window

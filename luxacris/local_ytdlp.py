@@ -1135,7 +1135,7 @@ class AddressesFeature(Feature, YtdlpPage, SigninPage):
             if live:
                 start = 0.0     # a live entry opens again at its newest part, as it opened
             elif window.loaded:
-                start = round(float(window.position or 0.0), 3)
+                start = round(float(window.shown_position() or 0.0), 3)     # where the viewer is going
             else:   # still opening: from where that open starts (its start, or the place a change gave it)
                 start = self.reopened[1] if self.reopened and self.reopened[0] == entry else 0.0
             self.reopened = (entry, start)

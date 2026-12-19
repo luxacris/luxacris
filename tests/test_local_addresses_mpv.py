@@ -322,12 +322,13 @@ def test_a_pages_live_video_plays_live_and_opens_again_at_its_newest_part(app, s
         assert not any('/gone.m3u8' in path for path, _ in server.requests), server.requests
         player.wait(lambda: (player.query('time-pos') or 0) > 21, 45)
         player.wait(lambda: window.total.text() == 'Live', 5)
+        # each seek to its end (the clock shows where a seek goes at once)
         window.seek_relative(-19)
-        player.wait(lambda: window.total.text().startswith('−'), 10)
+        player.wait(lambda: not window.seek_pending() and window.total.text().startswith('−'), 10)
         streams.go_live()
-        player.wait(lambda: window.total.text() == 'Live', 10)
-        window.backend.command('seek', 5, 'absolute')            # a place of its own, far behind the newest part
-        player.wait(lambda: window.total.text().startswith('−'), 10)
+        player.wait(lambda: not window.seek_pending() and window.total.text() == 'Live', 10)
+        window.seek_to(5)                                        # a place of its own, far behind the newest part
+        player.wait(lambda: not window.seek_pending() and window.total.text().startswith('−'), 10)
         place = window.position
         assert place > 1, place
         count = len(runs(record))

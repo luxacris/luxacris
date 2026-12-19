@@ -276,7 +276,7 @@ Desktop only: Import presets from a file… (a file exported from [dev/fit-to-gp
 - Screenshots original and processed (Alt+S)
 - Open screenshot folder
 - A-B loop: Off (Shift+L)
-- Go to live (End; only while a live stream plays: design 11.31)
+- Go to live (End; only while a live stream plays, once its live point is known: design 11.31)
 - User guide (F1)
 - About…
 
@@ -325,7 +325,7 @@ With nothing open the window shows the home page: the brand, the buttons **Open 
 
 ## Control bar
 The console along the bottom of the video ([design-code 9](brand/design-code.md#9-player-layout)), two rows:
-- Top: the elapsed time, the seek bar, the duration.
+- Top: the elapsed time, the seek bar, the duration. A click or a drag on the seek bar moves the handle and the elapsed time with the pointer and seeks where it is let go (design 11.26).
 - Bottom left: Mute (M; it reads Unmute, with `volume-off`, while muted), the volume slider (a click puts it under the pointer, a drag from anywhere on it follows, as on the seek bar).
 - Bottom centre: Previous file (Shift+P), Play/pause (K; the large round button), Next file (Shift+N). Their tooltips name the file they open (`Previous: <name> (Shift+P)`); greyed where there is none, they read `No previous file` / `No next file` (`No previous video` in a page's playlist).
 - Bottom right: Playback info (I; underlined while shown), Subtitles on/off (C; `closed-caption`; underlined while on; it only turns the subtitles on or off, and its tooltip and accessible name are `Subtitles on/off (C)`, its key's name, never the Subtitles button's; the Subtitles block button, `subtitles-outline`, opens the menu), the seven block buttons (Audio, Subtitles, Playlist, Video, HDR, Post-processing, Processed copy; each block's name is its tooltip and accessible name, and the open block's button is underlined), Theater (T; in full screen it stays Theater and goes to the maximised window), Full screen (F; `Exit full screen` in full screen, the only button that says so).
@@ -349,13 +349,13 @@ Change them with right-click → Keyboard shortcuts…. Overrides are stored in 
 | | Previous / next chapter | PgUp / PgDown |
 | | Previous / next frame | , / . |
 | | Play Up next now | N (only during Up next) |
-| | Jump to 0 %, 10 % … 90 % | 0–9 (fixed; the digit row's keys on any layout, AZERTY's & é … à too) |
+| | Jump to 0 %, 10 % … 90 % | 0–9 (fixed; the digit row's keys on any layout, AZERTY's & é … à too; without a duration mpv's percent seek, refused where the stream seeks only within what it has loaded: design 11.26) |
 | | Media play, pause, play/pause | media keys (fixed) |
 | | Next edition / title | E |
 | | A-B loop | Shift+L |
 | | Slower / faster | [ / ] (the inline speed's steps, 0.25×-4×) |
 | | Normal speed | Backspace |
-| | Go to live | End (only while a live stream plays) |
+| | Go to live | End (only while a live stream plays, once its live point is known) |
 | Audio | Volume up / down | Up / Down |
 | | Mute | M |
 | | Next audio track | A |
