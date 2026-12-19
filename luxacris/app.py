@@ -620,6 +620,8 @@ class PlayerWindow(ControlsMixin, NextMixin, InfoMixin, SubtitlesMixin, SourceMi
 
     def eventFilter(self, watched, event):
         kind = event.type()
+        if kind == QEvent.Type.KeyRelease and not event.isAutoRepeat():
+            self.seek_input_ended()     # a held key let go (Qt marks a held key's repeats)
         if kind != QEvent.Type.KeyPress:
             # Only keys are ours: every other event of the application passes at once (a menu page's
             # widgets send about 1300 while it is built), but for a window being shown (rare): its
@@ -670,7 +672,11 @@ class PlayerWindow(ControlsMixin, NextMixin, InfoMixin, SubtitlesMixin, SourceMi
             if action is None and (digit := digit_row(event)) is not None:
                 action = self.key_action(digit, modifiers)     # AZERTY's "&" is the 1 key: 10 %
             if action:
-                action()
+                self._key_repeat = event.isAutoRepeat()      # a held key's repeat: its input goes on (seek_toward)
+                try:
+                    action()
+                finally:
+                    self._key_repeat = False
                 return True
         # This application-wide filter only consumes our shortcuts. Returning
         # False lets Qt dispatch every other event without re-entering the
@@ -1281,6 +1287,7 @@ class PlayerWindow(ControlsMixin, NextMixin, InfoMixin, SubtitlesMixin, SourceMi
         user32.SetWindowPos(int(self.winId()), None, self.VANISH_AT, self.VANISH_AT, 0, 0, 0x0001 | 0x0004 | 0x0010)
 
     def closeEvent(self, event):
+        self.end_seeks()        # the viewer's seeks and frame steps end with the window
         if self._playback is not None:
             self._closing = True
             if self.preparation is not None:

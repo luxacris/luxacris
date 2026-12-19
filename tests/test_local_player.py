@@ -290,13 +290,16 @@ def test_key_actions(tmp_path, monkeypatch, media):
         load(window, fake, files['Ep 1.mkv'], chapters=CHAPTERS)
         fake.clear()
         window.key_action(K.Key_PageDown, M.NoModifier)()
-        assert fake.calls == [('add', 'chapter', 1)]
-        window._event({'event': 'property-change', 'name': 'chapter', 'data': 1})
-        assert fake.calls[-1] == ('show-text', 'Chapter 2/3 · Middle', 2000)
+        assert fake.calls == [('seek', 300.0, 'absolute+exact'), ('show-text', 'Chapter 2/3 · Middle', 2000)]
+        window._event({'request_id': next(i for i, a in fake.by_id.items() if a[0] == 'seek'), 'error': 'success'})
+        window._event({'event': 'seek'})
+        window._event({'event': 'playback-restart'})
         fake.clear()
         window.key_action(K.Key_Period, M.NoModifier)()
         window.key_action(K.Key_Comma, M.KeypadModifier)()
-        assert ('frame-step',) in fake.calls and ('frame-back-step',) in fake.calls
+        assert fake.calls == [('frame-step',), ('show-text', 'Stepping back…', 1500)]   # each after the one before
+        window._event({'request_id': next(i for i, a in fake.by_id.items() if a == ('frame-step',)), 'error': 'success'})
+        assert fake.calls[-1] == ('frame-back-step',)       # a forward step holds what follows to mpv's answer only
         fake.clear()
         window.key_action(K.Key_Equal, M.ControlModifier)()
         window.key_action(K.Key_Plus, M.ControlModifier | M.ShiftModifier)()
@@ -308,14 +311,14 @@ def test_key_actions(tmp_path, monkeypatch, media):
         assert window.settings.value('audio/delays') is None
         assert fake.calls[-1] == ('show-text', 'Audio delay +10 ms (file +10 · device 0)', 2000)
         fake.clear()
-        window.key_action(K.Key_5, M.KeypadModifier)()
-        window.key_action(K.Key_0, M.NoModifier)()
-        window.key_action(K.Key_Home, M.NoModifier)()
-        window.key_action(K.Key_Right, M.ControlModifier)()
-        window.key_action(K.Key_L, M.NoModifier)()
-        seeks = fake.named('seek')
-        assert seeks == [('seek', 50, 'absolute-percent+exact'), ('seek', 0, 'absolute-percent+exact'),
-                         ('seek', 0, 'absolute+exact'), ('seek', 60, 'relative+exact'), ('seek', 10, 'relative+exact')]
+        targets = []
+        for key, modifiers in ((K.Key_5, M.KeypadModifier), (K.Key_0, M.NoModifier), (K.Key_Home, M.NoModifier),
+                               (K.Key_Right, M.ControlModifier), (K.Key_L, M.NoModifier)):
+            window.key_action(key, modifiers)()
+            targets.append(window.shown_position())
+        # the back step still runs (mpv answers nothing here): each key moves the target of the seek after it
+        # (test_seek_target.py)
+        assert targets == [500.0, 0.0, 0.0, 60.0, 70.0] and fake.named('seek') == []
         fake.clear()
         window.key_action(K.Key_A, M.NoModifier)()  # cycle audio: 1 → 2
         assert ('aid', 2) in fake.sets()
@@ -905,7 +908,7 @@ def test_settings_popup_pages(tmp_path, monkeypatch, media):
         window.speed.setValue(1)
         menu.open_page('chapters')
         next(b for b in menu.body.findChildren(QPushButton) if b.accessibleName() == 'Middle 5:00').click()
-        assert ('chapter', 1) in fake.sets() and not menu.isVisible()
+        assert ('seek', 300.0, 'absolute+exact') in fake.calls and not menu.isVisible()
 
         menu.open_block('audio')
         # The switch to the Japanese track still runs (its decoder has not reported): the layout is not known yet.
@@ -1161,10 +1164,15 @@ def test_frame_back_step_reports_after_playback_restart(tmp_path, monkeypatch, m
         fake.clear()
         window.frame_step(False)
         assert fake.calls == [('show-text', 'Stepping back…', 1500), ('frame-back-step',)]
+        window._event({'event': 'playback-restart'})                       # an earlier seek's: not the step's
+        window._event({'request_id': fake.request, 'error': 'success'})
+        window._event({'event': 'playback-restart'})                       # nor one before its seek event
+        assert fake.calls[-1] == ('frame-back-step',)
+        window._event({'event': 'seek'})
         window._event({'event': 'playback-restart'})
-        assert fake.calls[-1] == ('get_property', 'estimated-frame-number')
-        window._event({'request_id': fake.request, 'error': 'success', 'data': 1249})
-        window._event({'request_id': fake.request, 'error': 'success', 'data': 52.042})
+        assert fake.calls[-2:] == [('get_property', 'estimated-frame-number'), ('get_property', 'time-pos')]
+        fake.reply(window, 'estimated-frame-number', 1249)
+        fake.reply(window, 'time-pos', 52.042)
         assert fake.calls[-1] == ('show-text', 'Frame 1249 · 0:00:52.042', 2000)
     finally:
         window.close()
@@ -1846,7 +1854,7 @@ def test_keypad_keys_stay_with_a_focused_slider(tmp_path, monkeypatch, media):
         assert not fake.named('seek')
         focus[0] = window.video
         assert window.eventFilter(window.video, key(K.Key_Left, M.KeypadModifier)) is True
-        assert fake.named('seek') == [('seek', -5, 'relative+exact')]
+        assert fake.named('seek') == [('seek', 0.0, 'absolute+exact')]     # 5 s back from the start
     finally:
         window.close()
 

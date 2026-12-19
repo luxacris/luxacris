@@ -2919,7 +2919,8 @@ class Controls(QWidget):
         p.seek.setAccessibleName('Seek')
         p.seek.setRange(0, 10000)
         p.seek.setEnabled(False)
-        p.seek.sliderReleased.connect(p._seek)
+        p.seek.sliderMoved.connect(lambda _value: p._show_clock())   # a drag: the clock follows the handle
+        p.seek.sliderReleased.connect(p._seek)                       # one seek, where it is let go
         p.seek.seekRequested.connect(p._seek)
         p.seek.wheeled.connect(lambda y, x: p.wheel_turned(y, x, seek=True))
         self.seek_row.addWidget(p.seek, 1)

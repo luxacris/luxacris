@@ -568,7 +568,7 @@ class Control:
                         in w.settings_menu.video_rows() if name == 'Refresh rate'), None)
         return {'file': (w.local_path or w.source or None), 'title': w.info_title(),
                 'loaded': bool(w.loaded), 'loading': bool(w.loading),
-                'time': round(float(w.position or 0.0), 3), 'duration': round(float(w.duration or 0.0), 3),
+                'time': round(float(w.shown_position() or 0.0), 3), 'duration': round(float(w.duration or 0.0), 3),
                 'paused': bool(w.paused), 'compare': w.compare.isChecked(), 'speed': w.speed.value(),
                 'window': self.window_state(), 'subtitles': w.subtitle_value(),
                 'renderer': w.renderer_line(), 'display_rate': w.refresh_rate_now(),

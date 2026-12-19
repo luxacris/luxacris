@@ -14,6 +14,7 @@ from conftest import background_window
 from luxacris import backend, local_app, local_features, local_speed, win_window
 from test_local_player import load, make_window, media, no_display_probe, qapp  # noqa: F401
 from test_player_layout import AnySize
+from test_seek_target import ends
 
 K, M = Qt.Key, Qt.KeyboardModifier
 
@@ -108,10 +109,12 @@ def test_the_wheel_over_the_picture_sets_the_volume_and_seeks(tmp_path, monkeypa
         window.wheel_turned(60, 0)
         window.wheel_turned(-240, 0)
         assert window.volume.value() == start
+        window._event({'event': 'property-change', 'name': 'time-pos', 'data': 100.0})
         fake.clear()
         window.wheel_turned(0, -120)                     # tilted right: forward 10 s
+        ends(window, fake)
         window.wheel_turned(0, 120)
-        assert fake.named('seek') == [('seek', 10, 'relative+exact'), ('seek', -10, 'relative+exact')]
+        assert fake.named('seek') == [('seek', 110.0, 'absolute+exact'), ('seek', 100.0, 'absolute+exact')]
     finally:
         window.close()
 
@@ -123,10 +126,12 @@ def test_the_jump_buttons_seek_to_the_time_asked(tmp_path, monkeypatch, media):
     try:
         load(window, fake, files['Ep 1.mkv'])
         jumps = {b.text(): b for b in window.findChildren(QPushButton) if b.text() in ('\u221210 s', '+10 s')}
+        window._event({'event': 'property-change', 'name': 'time-pos', 'data': 100.0})
         fake.clear()
         jumps['+10 s'].click()
+        ends(window, fake)
         jumps['\u221210 s'].click()
-        assert fake.named('seek') == [('seek', 10, 'relative+exact'), ('seek', -10, 'relative+exact')]
+        assert fake.named('seek') == [('seek', 110.0, 'absolute+exact'), ('seek', 100.0, 'absolute+exact')]
     finally:
         window.close()
 
@@ -138,6 +143,7 @@ def test_the_wheel_over_the_volume_and_the_seek_bar(tmp_path, monkeypatch, media
     window, fake = make_window(tmp_path, monkeypatch)
     try:
         load(window, fake, files['Ep 1.mkv'])
+        window._event({'event': 'property-change', 'name': 'time-pos', 'data': 100.0})
         window.seek.setEnabled(True)              # as once the duration is known
 
         def wheel(widget, dy, dx=0):
@@ -151,13 +157,17 @@ def test_the_wheel_over_the_volume_and_the_seek_bar(tmp_path, monkeypatch, media
         assert window.volume.value() == 45
         fake.clear()
         wheel(window.volume, 0, -120)             # tilted right: 10 s on, as over the picture
-        assert fake.named('seek') == [('seek', 10, 'relative+exact')] and window.volume.value() == 45
+        assert fake.named('seek') == [('seek', 110.0, 'absolute+exact')] and window.volume.value() == 45
+        ends(window, fake)
         fake.clear()
         wheel(window.seek, 120)
+        ends(window, fake)
         wheel(window.seek, -240)
+        ends(window, fake)
         wheel(window.seek, 0, 120)                # tilted left: 10 s back
-        assert fake.named('seek') == [('seek', 10, 'relative+exact'), ('seek', -20, 'relative+exact'),
-                                      ('seek', -10, 'relative+exact')]
+        assert fake.named('seek') == [('seek', 120.0, 'absolute+exact'), ('seek', 100.0, 'absolute+exact'),
+                                      ('seek', 90.0, 'absolute+exact')]
+        ends(window, fake)
         assert window.volume.value() == 45
         # A smooth wheel's half notch over the picture and another over the seek bar: neither acts.
         fake.clear()
@@ -165,7 +175,7 @@ def test_the_wheel_over_the_volume_and_the_seek_bar(tmp_path, monkeypatch, media
         wheel(window.seek, 60)
         assert fake.named('seek') == [] and window.volume.value() == 45
         wheel(window.seek, 60)                    # the seek bar's second half: its notch
-        assert fake.named('seek') == [('seek', 10, 'relative+exact')] and window.volume.value() == 45
+        assert fake.named('seek') == [('seek', 100.0, 'absolute+exact')] and window.volume.value() == 45
         # Nothing loaded (the bar still enabled): no seek is sent to an idle mpv.
         fake.clear()
         window.loaded = False

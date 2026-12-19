@@ -65,7 +65,7 @@ has `ok`; a refusal has `error`, in the player's words.
 | `menu` | `page` | one page: `page`, `title`, `parent`, `rows`, `status` (its status lines and notes in order), and `unreachable` (why the user cannot open it now) for a page off the user's way. One page at a time: a page takes up to about 0.1 s to draw, all of them seconds |
 | `set` | `page`, `row` (a title), `value` | a switch: `value` true or false; a choice: omitted or true; a link: `value` the title of a row on the page it opens; a slider: `value` the title of one of its steps, or its label (`"120"`: it holds when the titles change with the playback speed). Answer: `page`, `clicked` (false when it was already so), `row`, `status` |
 | `open` | `path` (a full path on this PC), `time` (optional) | `opening`: the path (the disk is not looked at on the GUI thread: a file that is not there gets the player's own error, `state`'s `error`) |
-| `seek` | `time` (seconds, or `"1:02:03"`) | `seeking`: seconds |
+| `seek` | `time` (seconds, or `"1:02:03"`) | `seeking`: seconds (`state`'s `time` reads it at once; the picture gets there with one exact seek, after the seek under way if one runs; a stream mpv seeks only within what it has loaded refuses a time outside it on the picture, and `time` reads where the picture is again) |
 | `pause`, `play` | | `requested` (mpv applies it; `state` reads it back) |
 | `compare` | `on` (optional) | `compare`: on or off after |
 | `speed` | `value` (0.25 to 4; 1 is Normal) | `speed`: as set (the Video page's Playback speed) |

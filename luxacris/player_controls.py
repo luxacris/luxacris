@@ -2,12 +2,29 @@
 # Copyright 2026 The Lux Acris authors
 """The playback commands: what the keys do and their OSD texts, the wheel over the picture,
 volume, mute, Compare, chapters, frame steps, pause, seeking, the speed and the window's size."""
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt
 
 from . import local_speed, subtitle_size
 from .local_view import feature_of as view_of
 from .player_ui import KEY_TABLE, YOUTUBE_ACTIONS, osd_literal, precise_clock
 from .local_features import key_id
+
+
+class Move:
+    """One move of the playing position the viewer asked for, in the order asked (ControlsMixin._moves): a seek
+    toward a target its input moves (``step`` 0), or a frame step (``step`` 1 forward, -1 back). Only the first one
+    runs: the request mpv runs for it, whether mpv has accepted that and has started it (its seek event); for a seek,
+    where that request goes (``toward``: the target and percent it was sent with) and whether it was exact."""
+    __slots__ = ('step', 'target', 'percent', 'held', 'request', 'accepted', 'started', 'toward', 'exact', 'checking')
+
+    def __init__(self, step=0):
+        self.step = step
+        self.target = None      # a seek's time, or None with ``percent``: of a video whose duration is not known
+        self.percent = None
+        self.held = False       # its input goes on: a held key's repeats
+        self.request = self.toward = None
+        self.accepted = self.started = self.exact = False
+        self.checking = None    # the request of the cached ranges, asked before a seek or back step in such a stream
 
 
 class ControlsMixin:
@@ -20,8 +37,11 @@ class ControlsMixin:
 
     def _init_controls(self):
         """The playback commands' state on a new window (PlayerWindow.__init__)."""
-        self._frame_back = False      # a frame-back step waits for mpv's playback-restart
         self._chapter_now = -1        # the chapter playing as the menu last heard it (follow_chapter)
+        self._moves = []              # the viewer's seeks and frame steps, in the order asked (Move)
+        self._key_repeat = False      # the key being handled is a held key's repeat (eventFilter)
+        self._mpv_seeking = False     # mpv runs a seek, any (its seek event, no playback-restart since)
+        self._stepping = False        # a forward step mpv took has not shown its frame yet
 
     @classmethod
     def key_map(cls):
@@ -88,18 +108,218 @@ class ControlsMixin:
 
     # ------------------------------------------------------------ what the keys do (the Local Player's OSD texts)
     def start_over(self):
-        if self.loaded:
-            self.backend.command("seek", 0, "absolute+exact")
+        if self.seek_toward(0.0):
             self.show_text("Start")
 
     def seek_percent(self, percent):
-        if self.loaded:
-            self.backend.command("seek", percent, "absolute-percent+exact")
+        """The digit row: to ``percent`` of the video; of a video whose duration mpv does not know, mpv's own
+        percent seek (by the file's bytes)."""
+        if self.duration > 0:
+            self.seek_toward(percent / 100 * self.duration)
+        else:
+            self.seek_toward(percent=percent)
 
     def seek_to(self, seconds):
-        """An exact seek to ``seconds``, as the seek bar's (the local player's control channel)."""
-        if self.loaded:
-            self.backend.command("seek", float(seconds), "absolute+exact")
+        """To ``seconds``, as the seek bar (the local player's control channel, the page's seek); False where the
+        stream cannot seek there."""
+        return self.seek_toward(float(seconds))
+
+    # ------------------------------------------------------------ the viewer's seeks and frame steps
+    # Every seek the viewer asks for (the keys, the wheel, the buttons, the seek bar, the chapters, the digit row, the
+    # control channel, the page) and every frame step is a move of the playing position: mpv runs them one at a time,
+    # in the order asked. A move holds the ones after it only while mpv promises its end: a seek or a back step from
+    # mpv's answer through its seek event to the next playback-restart (one before that event is not its own); a
+    # forward step until mpv's answer, as it has none (mpv pauses after its frame; with no frame to show it changes
+    # nothing): only its frame's report waits for the frame, which mpv tells by the pause in play, and from a pause by
+    # the picture's time (it sends a property only if its value differs when read: unpaused and paused again in
+    # between, it sends no pause). What mpv would take and not run is not sent, and the
+    # picture says why: a frame step without a video track, a forward step at the video's end or on a still picture,
+    # a seek or back step outside what a stream that seeks only in its cache holds; a back step waits for a seek mpv
+    # runs (its own too: a file opened at a position, the A-B loop), as mpv drops one meanwhile. Not held: a step in
+    # the first moments of a file, before mpv has said it seeks or what its tracks are; mpv does not answer that it
+    # dropped it. A seek while the viewer is paused (a forward step pauses them until they play) and a forward step's
+    # frame is still to come pauses mpv first: mpv drops the step at a seek but not the play the step began.
+    # Seeks asked one after another are one move: input moves its target, within the video, which the seek bar, the
+    # clocks and the page show at once (shown_position) and the next step adds to, and mpv runs one seek at a time
+    # toward it. A press alone is one exact seek. A seek whose target moved while it ran is followed by one to the key
+    # frame before the newest target while its input goes on (a held key's repeats), a picture there quickly, and by
+    # the exact seek once it has ended; one whose target stood still, by the exact seek unless it was exact. Once the
+    # input has ended, at most one seek follows the one running. Where the picture is stays mpv's (position, its
+    # time-pos): a move that ends, is refused or cannot run leaves it as it is.
+    # A stream mpv cannot seek in (seekable false: a web server without byte ranges) or only partly, it seeks within
+    # what its cache holds, the ranges it reports (demuxer-cache-state), and nowhere else.
+    SEEKS_IN_CACHE = "This stream can only seek within what it has loaded"
+    # mpv decodes a frame back from at least this far before the picture (mp_seek's least offset of a very exact seek)
+    BACK_STEP_FROM_S = 0.5
+
+    def seek_toward(self, seconds=None, percent=None):
+        """The viewer's seek to ``seconds``, or to ``percent`` of a video whose duration mpv does not know (mpv's own
+        percent seek; no target is shown). False where nothing plays or mpv cannot seek there (said on the picture,
+        the target untouched)."""
+        if not self.loaded:
+            return False            # mpv rejects seeks while idle or opening; that is not a playback error
+        if percent is not None and self._seeks_in_cache():
+            self.show_text(self.SEEKS_IN_CACHE)     # a percent is no time to find in the cache
+            return False
+        move = self._moves[-1] if self._moves and not self._moves[-1].step else None
+        if move is None:
+            move = Move()
+            self._moves.append(move)
+        if percent is None:
+            move.target, move.percent = max(0.0, min(seconds, self.duration if self.duration > 0 else seconds)), None
+        else:
+            move.target, move.percent = None, percent
+        move.held = self._key_repeat
+        self._show_where()
+        if move is self._moves[0] and move.request is None and move.checking is None:
+            self._seek_next(move)
+        return True
+
+    def _seeks_in_cache(self):
+        """mpv seeks this stream only within what it has cached (mpv's seekable is true for a partly seekable one)."""
+        return self.seekable is False or self.partly_seekable is True
+
+    def shown_position(self):
+        """Where the viewer is going, as the seek bar, the clocks, the page and the control channel show it: the seek
+        bar's handle while it is dragged, the newest target of the viewer's seeks while they run, else where the
+        picture is (position)."""
+        if self.seek.isSliderDown() and self.duration > 0:
+            return self.seek.value() / 10000 * self.duration
+        target = next((move.target for move in reversed(self._moves) if not move.step), None)
+        return self.position if target is None else target
+
+    def seek_pending(self):
+        """A seek or a frame step of the viewer's runs: the page's clock stands at the position shown."""
+        return bool(self._moves)
+
+    def seek_input_ended(self):
+        """A held key was let go: the seek it moves lands with the exact seek next."""
+        for move in self._moves:
+            move.held = False
+
+    def end_seeks(self):
+        """The viewer's moves end with the file and the renderer they ran in (a new file or none, the file closed, the
+        browser taking its video back, mpv restarted): nothing more is sent for them, and a late answer or restart
+        of theirs finds none to end."""
+        self._mpv_seeking = self._stepping = False
+        if self._moves:
+            self._moves.clear()
+            self._show_where()
+
+    def _show_where(self):
+        self._show_position()
+        self._show_clock()
+
+    def _seek_next(self, move):
+        """The seek mpv runs next toward ``move``'s target, or none: it has landed exactly where it stood."""
+        if move.toward == (move.target, move.percent) and move.exact:
+            self._move_ended()
+        elif move.target is not None and self._seeks_in_cache():
+            self._ask_cache(move)
+        else:
+            self._seek_send(move)
+
+    def _ask_cache(self, move):
+        """The cached ranges first (one request); the move's time and precision are read as they are when they come."""
+        move.checking = self.query("demuxer-cache-state", lambda state: self._cache_answer(move, state or {}))
+        if move.checking is None:
+            self._move_ended()
+
+    def _cache_answer(self, move, state):
+        if not self._moves or self._moves[0] is not move:
+            return                      # ended meanwhile
+        move.checking = None
+        if not self._in_cache(state, move.target if not move.step else self.position - self.BACK_STEP_FROM_S):
+            self.show_text(self.SEEKS_IN_CACHE)
+            self._move_ended()
+        elif move.step:
+            self._step_send(move, cached=True)
+        else:
+            self._seek_send(move)
+
+    @staticmethod
+    def _in_cache(state, time):
+        """mpv's own rule (demux.c, find_cache_seek_range): a cached range takes a time from its first to its last
+        timestamp; the one holding the file's start or end, any time before or after it. mpv reports those two for
+        the whole cache (bof-cached, eof-cached): they are the earliest and the latest range's."""
+        ranges = [(part.get("start", 0.0), part.get("end", -1.0)) for part in state.get("seekable-ranges") or []]
+        if not ranges:
+            return False
+        first, end = min(ranges)[0], max(last for _, last in ranges)
+        return any((time >= start or state.get("bof-cached") and start == first) and
+                   (time <= last or state.get("eof-cached") and last == end) for start, last in ranges)
+
+    def _seek_send(self, move):
+        """The seek to ``move``'s target: exact where the target stood still or its input has ended, else to the key
+        frame before it while its input goes on."""
+        exact = move.toward == (move.target, move.percent) or not move.held
+        if self._stepping and self.viewer_paused:
+            self.backend.set("pause", True)     # mpv drops a forward step at a seek but not the play that began it
+        self._stepping = False
+        if move.percent is not None:
+            request, exact = self.backend.command("seek", move.percent, "absolute-percent+exact"), True
+        else:
+            request = self.backend.command("seek", move.target, "absolute+exact" if exact else "absolute+keyframes")
+        if request is None:
+            self._move_ended()          # not sent (mpv not connected): nothing runs toward it
+            return
+        move.request, move.accepted, move.started = request, False, False
+        move.toward, move.exact = (move.target, move.percent), exact
+
+    def _seek_event(self, message):
+        """mpv's answer to the move it runs and that move's end (the comment above SEEKS_IN_CACHE): a refusal ends it;
+        a new file or none ends every move."""
+        event, name = message.get("event"), message.get("name")
+        if event in ("start-file", "end-file"):
+            self.end_seeks()
+            return
+        if event in ("seek", "playback-restart"):
+            self._mpv_seeking = event == "seek"
+        elif event == "property-change" and name in ("pause", "eof-reached") and message.get("data") is True:
+            if self._stepping and name == "pause":
+                self._show_frame()      # the forward step's frame: mpv has paused after it
+            self._stepping = False      # paused, or at the end, where none comes
+        elif event == "property-change" and name == "time-pos" and self._stepping and self.paused and \
+                not self._mpv_seeking:
+            self._show_frame()          # from a pause: the picture moved to the step's frame
+            self._stepping = False
+        move = self._moves[0] if self._moves else None
+        if move is None:
+            return
+        if move.request is None:
+            if event == "playback-restart" and move.checking is None:
+                self._step_send(move)   # a back step that waited for mpv's seek to end
+            return
+        if message.get("request_id") == move.request:
+            if message.get("error") != "success":
+                self._move_ended()
+            elif move.step > 0:
+                self._stepping = True
+                self._move_ended()
+            else:
+                move.accepted = True
+        elif move.accepted and event == "seek":
+            move.started = True
+        elif move.started and event == "playback-restart":
+            move.request = None
+            if move.step:
+                self._show_frame()      # asked before the next move is sent: mpv answers with this step's frame
+                self._move_ended()
+            else:
+                self._seek_next(move)
+
+    def _move_ended(self):
+        """The first move has ended (landed, refused, or it cannot run): the next one runs; with none left the
+        position shown is the picture's and the playback session goes on (PlaybackSession.seeks_done)."""
+        self._moves.pop(0)
+        self._show_where()
+        if not self._moves:
+            if self._playback is not None:
+                self._playback.seeks_done()
+        elif self._moves[0].step:
+            self._step_send(self._moves[0])
+        else:
+            self._seek_next(self._moves[0])
 
     # The wheel over the picture and the volume slider (both players): up and down change the
     # volume by the Up / Down keys' step, left and right seek by mpv's WHEEL_LEFT / WHEEL_RIGHT
@@ -153,47 +373,54 @@ class ControlsMixin:
 
     CHAPTER_SEEK_THRESHOLD = 5.0    # mpv's chapter-seek-threshold: further in, back is this chapter's start
 
-    def chapter_at(self, position):
-        """The index in self.chapters (YouTube's, from yt-dlp) of the chapter playing at ``position``, -1 before
-        the first."""
-        return max((i for i, c in enumerate(self.chapters) if c["start"] <= position + 0.001), default=-1)
+    def chapter_at(self, position, chapters=None):
+        """The index in ``chapters`` (self.chapters: YouTube's, from yt-dlp) of the chapter playing at ``position``,
+        -1 before the first."""
+        chapters = self.chapters if chapters is None else chapters
+        return max((i for i, c in enumerate(chapters) if c["start"] <= position + 0.001), default=-1)
 
     def chapter_menu(self):
         """The video's chapters as Video ▸ Chapters lists them: [{start, end, title, index, selected}], the one
         playing selected (the local window lists mpv's)."""
-        current = self.chapter_at(self.position or 0.0)
+        current = self.chapter_at(self.shown_position() or 0.0)
         return [{**c, "index": i, "selected": i == current} for i, c in enumerate(self.chapters)]
 
     def select_chapter(self, index):
-        """Its chapter's start, exactly, with its number and title on the picture."""
-        chapters = self.chapters
-        if not self.loaded or not 0 <= index < len(chapters):
-            return
-        self.backend.command("seek", chapters[index]["start"], "absolute+exact")
-        self.show_text(f"Chapter {index + 1}/{len(chapters)} · {osd_literal(chapters[index]['title'])}")
+        """The chapter of chapter_menu's ``index`` from its start, with its number and title on the picture."""
+        chapters = self.chapter_menu()
+        place = next((i for i, c in enumerate(chapters) if c["index"] == index), None)
+        if self.loaded and place is not None and self.seek_toward(chapters[place]["start"]):
+            self.show_text(f"Chapter {place + 1}/{len(chapters)} · {osd_literal(chapters[place]['title'])}")
 
     def step_chapter(self, step):
-        """PgUp / PgDn over the video's chapters (YouTube's, from yt-dlp), as mpv steps them."""
+        """PgUp / PgDn over the video's chapters (chapter_menu's), as mpv steps them, from where the viewer is going
+        (shown_position). Before the first chapter is the video's start."""
         if not self.loaded:
             return
-        chapters = self.chapters
+        chapters = self.chapter_menu()
         if not chapters:
             self.show_text("No chapters")
             return
-        position = self.position or 0.0
-        current = self.chapter_at(position)
+        position = self.shown_position() or 0.0
+        current = self.chapter_at(position, chapters)
         if step < 0 and current >= 0 and position - chapters[current]["start"] > self.CHAPTER_SEEK_THRESHOLD:
             target = current
         else:
             target = current + step
         if target >= len(chapters):
-            return                  # mpv would end the video; a stream keeps playing
-        self.select_chapter(max(0, target))
+            self.past_last_chapter()
+        elif target < 0 and chapters[0]["start"] > 0:
+            self.seek_toward(0.0)
+        else:
+            self.select_chapter(chapters[max(0, target)]["index"])
+
+    def past_last_chapter(self):
+        """Next chapter in the last one: a stream keeps playing (mpv would end the video)."""
 
     def follow_chapter(self):
         """The position moved into another chapter (YouTube's): a page that shows the chapter playing (Video's
         Chapters row, the chapters' tick) is drawn again."""
-        current = self.chapter_at(self.position or 0.0)
+        current = self.chapter_at(self.shown_position() or 0.0)
         if current != self._chapter_now:
             self._chapter_now = current
             self.settings_menu.refresh_status()
@@ -278,23 +505,58 @@ class ControlsMixin:
         sizes.setEnabled(self._video_size() is not None)
 
     def frame_step(self, forward=True):
+        """. and , : one frame on or back, once the moves asked before it have ended (seek_toward); its frame's number
+        once mpv shows it. A held key's repeat adds no step while one of its own waits or a forward step's frame is
+        still to come: at most one follows the one running once the key is let go."""
         if not self.loaded:
             return
-        if forward:
-            self.backend.command("frame-step")
-            QTimer.singleShot(100, self, self._show_frame)
+        step = 1 if forward else -1
+        last = self._moves[-1] if self._moves else None
+        if self._key_repeat and (forward and self._stepping or
+                                 last is not None and last.step == step and last is not self._moves[0]):
+            return
+        move = Move(step)
+        self._moves.append(move)
+        if not forward:
+            self.show_text("Stepping back…", 1500)  # it decodes from the key frame before (slow on long-GOP UHD HEVC)
+        if move is self._moves[0]:
+            self._step_send(move)
+
+    def _step_send(self, move, cached=False):
+        """The frame step mpv runs next, where it runs one (add_step_frame, cmd_frame_step); ``cached``: its cache
+        has been found to hold where a back step decodes from."""
+        video = next((t for t in self.media_tracks if t.get("type") == "video" and t.get("selected")), None)
+        if self.media_tracks and video is None:
+            refused = "No video"            # mpv drops a step without a video track
+        elif move.step < 0:
+            refused = None
+        elif video and video.get("image"):
+            refused = "Still picture"       # past the last frame mpv pauses, nothing else
         else:
-            # Stepping back decodes from the previous keyframe (slow on long-GOP
-            # UHD HEVC); report the frame once mpv finished (playback-restart).
-            self._frame_back = True
-            self.show_text("Stepping back…", 1500)
-            self.backend.command("frame-back-step")
-            QTimer.singleShot(2500, self, lambda: self._show_frame() if self._frame_back else None)
+            refused = "End of video" if self.display.at_end else None
+        if refused:
+            self.show_text(refused)
+            self._move_ended()
+            return
+        if move.step < 0:
+            if self._mpv_seeking:
+                return                  # sent at that seek's playback-restart (_seek_event)
+            if not cached and self._seeks_in_cache():
+                self._ask_cache(move)
+                return
+            self._stepping = False      # mpv's back step pauses: a forward step's frame is not to come
+        move.request = self.backend.command("frame-step" if move.step > 0 else "frame-back-step")
+        if move.request is None:
+            self._move_ended()
+        elif move.step > 0:
+            self._pause_request = True  # the viewer pauses with it, whatever mpv shows of its frame
 
     def _show_frame(self):
-        self._frame_back = False
-        self.query("estimated-frame-number", lambda frame: self.query(
-            "time-pos", lambda pos: self.show_text(f"Frame {frame if frame is not None else '?'} · {precise_clock(pos)}")))
+        """The frame shown, its number and time asked together: mpv answers both before the next move it is sent."""
+        frame = []
+        self.query("estimated-frame-number", frame.append)
+        self.query("time-pos", lambda pos: self.show_text(
+            f"Frame {frame[0] if frame and frame[0] is not None else '?'} · {precise_clock(pos)}"))
 
     def show_text(self, text, ms=2000):
         """Transient feedback on mpv's OSD (Qt widgets cannot draw over the video)."""
@@ -306,13 +568,10 @@ class ControlsMixin:
             self.backend.command("cycle", "pause")
 
     def seek_relative(self, seconds):
-        """Forward (or back) by ``seconds`` to that very time, as the seek bar and the chapters seek:
-        the keys, the wheels and the buttons land where they say, never on a key frame up to its
-        interval away (mpv's relative seeks go to key frames unless asked to be exact)."""
-        # mpv rejects seeks while idle or opening; that is not a playback error.
-        if self.loaded:
-            self.backend.command("seek", seconds, "relative+exact")
+        """Forward (or back) by ``seconds`` from where the viewer is going (shown_position), to that very time: the
+        keys, the wheels and the buttons land where they say, never on a key frame up to its interval away."""
+        self.seek_toward(self.shown_position() + seconds)
 
     def _seek(self):
         if self.duration:
-            self.backend.command("seek", self.seek.value() / 10000 * self.duration, "absolute+exact")
+            self.seek_toward(self.seek.value() / 10000 * self.duration)

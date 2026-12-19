@@ -9,14 +9,14 @@ import types
 import pytest
 
 # What a new file resets (the state each part keeps for one video): a name dropped from a part fails here
-RESET = set("""_chroma_said _compile_log _deint_pending _denoise_said _denoise_small _doubler_reach _estimate_held _frame_asking _frame_back
+RESET = set("""_chroma_said _compile_log _deint_pending _denoise_said _denoise_small _doubler_reach _estimate_held _frame_asking
 _frame_out pulldown_copy pulldown_off _film_loading _film_last _film_strikes _film_off_speed
 _frame_read _frame_restart _held_failure _hook_paths _hook_request _hook_seen _hook_unverified _layer_said _motion_forms
 _motion_over _parse_log _passes_first _picture_rate_said chroma_base_layer chroma_failed chroma_siting deband_choice
 deband_failed deint_copy deint_failed deinterlace_active film_copy denoise_failed denoise_format doubler_failed doubler_format
 downscale_failed downscale_trc dv_profile field_unchecked field_verdict file_size hook_idle motion_failed motion_slow
-motion_sync_active rca_failed rca_format scale_state sharpen_failed sharpen_source stream_bitrate upscale_failed
-video_format video_fps video_fps_estimated video_out_gamma video_params""".split())
+motion_sync_active partly_seekable rca_failed rca_format scale_state seekable sharpen_failed sharpen_source stream_bitrate
+upscale_failed video_format video_fps video_fps_estimated video_out_gamma video_params""".split())
 
 
 @pytest.fixture
@@ -444,7 +444,8 @@ def test_each_part_sets_up_its_own_state(player, monkeypatch):
     assert not video & (motion | fit | restore | double | cost | store | dith | restart | sharp | noise | scale
                         | chro | band | rate | fail | prep | passes | hooks | info | picture | subs | source)
     assert started(EventsMixin._init_video) == {
-        'video_params': None, 'dv_profile': None, 'video_out_gamma': None, 'file_size': 0, 'stream_bitrate': 0.0}
+        'video_params': None, 'dv_profile': None, 'video_out_gamma': None, 'file_size': 0, 'stream_bitrate': 0.0,
+        'seekable': None, 'partly_seekable': None}
     renderer = stored(EventsMixin._init_renderer)
     assert not init & renderer, sorted(init & renderer)
     assert not renderer & (motion | fit | restore | double | cost | store | dith | restart | sharp | noise
@@ -560,8 +561,9 @@ def test_each_part_sets_up_its_own_state(player, monkeypatch):
     assert not controls & (motion | fit | restore | double | cost | store | dith | restart | sharp | noise | scale
                            | chro | band | rate | fail | prep | passes | hooks | info | picture | subs | source
                            | video | renderer | sizing | screen | power | playing)
-    assert started(ControlsMixin._init_controls) == {'_frame_back': False, '_chapter_now': -1}
-    assert player._frame_back is False                             # the window ran it
+    assert started(ControlsMixin._init_controls) == {'_chapter_now': -1, '_moves': [], '_key_repeat': False,
+                                                     '_mpv_seeking': False, '_stepping': False}
+    assert player._moves == []                                     # the window ran it
     from luxacris.local_app import LocalPlayerWindow
     every = set().union(*(stored(getattr(PlayerWindow, n)) for n in dir(PlayerWindow) if n.startswith('_init_')))
     again = stored(LocalPlayerWindow._init_local) & (every | init)

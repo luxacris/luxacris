@@ -23,7 +23,8 @@ log = logging.getLogger(__name__)
 
 
 class PlaybackSession(gpu_prepare.Playback):
-    """The viewer's render commands and the renderer acknowledgements that retire them."""
+    """The viewer's render commands and the renderer acknowledgements that retire them: a file's first frame here, the
+    viewer's seeks and frame steps by their owner (PlayerWindow.seek_toward, seeks_done)."""
 
     # The longest observed exit of a killed preparation child was 358.5 ms.
     RENDERER_STOP_MS = 359
@@ -34,9 +35,8 @@ class PlaybackSession(gpu_prepare.Playback):
         self.phase = 'idle'
         self.observed_pause = None
         self.commands = []
-        self.frame_request = None
+        self.frame_request = None   # the file whose first frame is awaited
         self.awaiting_file = False
-        self.seeks = []
         self.wait = QTimer(player)
         self.wait.setInterval(10)
         self.wait.timeout.connect(self.grant)
@@ -90,17 +90,9 @@ class PlaybackSession(gpu_prepare.Playback):
             self._send(request, args, send)
 
     def _send(self, request, args, send):
-        from .backend import SEEKS
         if args[0] in ('loadfile', 'playlist-play-index'):
-            self._discard_seeks()
             self.frame_request = request
             self.awaiting_file = True
-        elif args[0] in SEEKS:
-            if self.frame_request is not None:
-                # A restart has no request id. Only one seek at a time can own its frame.
-                self.seeks.append((request, args, send))
-                return
-            self.frame_request = request
         if args[:2] == ('set_property', 'pause') and not args[2]:
             self.observed_pause = None
         send()
@@ -110,17 +102,10 @@ class PlaybackSession(gpu_prepare.Playback):
         self.player.backend.private_requests.discard(request)
         self.player._requests.pop(request, None)
 
-    def _discard_seeks(self):
-        for request, _, _ in self.seeks:
-            self._forget(request)
-        self.seeks.clear()
-        self.frame_request = None
-        self.awaiting_file = False
-
     def cancel_commands(self, *, keep_settings=True):
-        """The commands held for a preparation (and the seeks waiting for a frame) dropped. The settings among them
-        (a property but pause, a picture change's options) are the picture's state, not the file's: sent, but at
-        quit (`keep_settings` False)."""
+        """The commands held for a preparation dropped, and the file's first frame no longer awaited. The settings
+        among them (a property but pause, a picture change's options) are the picture's state, not the file's: sent,
+        but at quit (`keep_settings` False)."""
         self.wait.stop()
         for request, args, send in self.commands:
             if keep_settings and (args[0] == 'set-options' or args[0] == 'set_property' and args[1] != 'pause'):
@@ -128,7 +113,8 @@ class PlaybackSession(gpu_prepare.Playback):
             else:
                 self._forget(request)
         self.commands.clear()
-        self._discard_seeks()
+        self.frame_request = None
+        self.awaiting_file = False
 
     def stopped(self):
         if self.phase == 'stopping':
@@ -157,16 +143,22 @@ class PlaybackSession(gpu_prepare.Playback):
                 self.player.backend.when_idle(self.stopped)
                 return
             self.frame_request = None
-            if self.seeks:
-                self._send(*self.seeks.pop(0))
-                return
-            if self.phase in ('opening', 'seeking'):
+            if self.phase == 'opening':
                 self.phase = 'playing'
         elif kind == 'end-file' and event.get('reason') in ('eof', 'error'):
             self.cancel_commands()
             self.phase = 'stopping'
             self.player.backend.when_idle(self.stopped)
             return
+        self.viewer_pause()
+
+    def seeks_done(self):
+        """The viewer's seeks and frame steps have all ended (their owner says: PlayerWindow._move_ended); observed
+        as mpv's events are."""
+        if self.player.calibrating() or self.player._parked:
+            return
+        if self.phase == 'seeking':
+            self.phase = 'playing'
         self.viewer_pause()
 
     def viewer_pause(self):

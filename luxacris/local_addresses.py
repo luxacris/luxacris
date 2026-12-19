@@ -775,7 +775,7 @@ class StreamsFeature(Feature):
         window = self.window
         if not self.live or not window.duration:
             return None
-        return max(0.0, (window.duration or 0.0) - (window.position or 0.0))
+        return max(0.0, (window.duration or 0.0) - (window.shown_position() or 0.0))
 
     def target(self):
         follow = self.follow.target if self.follow and self.follow.target else 0
@@ -879,11 +879,13 @@ class StreamsFeature(Feature):
 
     def go_live(self):
         """Back to where mpv plays a live stream from (LIVE_PARTS parts behind the newest)."""
-        if not is_live(self.window):
-            self.window.show_text('Not a live stream')
-            return
-        self.backend.command('seek', -LIVE_PARTS * self.target(), 'absolute')
-        self.window.show_text('Live')
+        window = self.window
+        if not is_live(window):
+            window.show_text('Not a live stream')
+        elif window.duration <= 0:   # mpv's duration of a live stream is up to the newest part received
+            window.show_text('Live point not known yet')
+        elif window.seek_to(window.duration - LIVE_PARTS * self.target()):
+            window.show_text('Live')
 
     def actions(self):
         return [Action('go_live', 'Go to live', 'Playback', ('End',), self.go_live,

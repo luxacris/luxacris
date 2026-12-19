@@ -264,8 +264,13 @@ def test_forwarded_keys_run_the_windows_callback_with_its_osd_text(bridge, monke
     assert w.subtitle_delay() == pytest.approx(0.1)
     bridge.handle({'action': 'key', 'video': VIDEO, 'value': 'mute'})
     assert w.mute.isChecked() and shown[-1] == 'Mute'
+    sent = []
+    monkeypatch.setattr(w.backend, 'command', lambda *args: sent.append(args) or len(sent))
+    w.position = 50.0
     bridge.handle({'action': 'key', 'video': VIDEO, 'value': 'start_over'})
-    assert shown[-1] == 'Start' and bridge.seeking[0] == 0.0       # the page clock waits for 0
+    assert shown[-1] == 'Start' and sent == [('seek', 0.0, 'absolute+exact')]
+    assert w.shown_position() == 0.0 and bridge._playback_state()['seeking']   # the page clock waits for 0
+    assert bridge._playback_state()['position'] == 0.0 and w.position == 50.0
     for bad in ('theater', 'volume_up', 'seek_percent', 'open_file', 'quit', None, 3):
         with pytest.raises(ValueError):
             bridge.handle({'action': 'key', 'video': VIDEO, 'value': bad})

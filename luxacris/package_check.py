@@ -369,7 +369,7 @@ def main():
             wait(lambda: player.paused)
             player.speed.setValue(1.5)
             assert query('speed') == 1.5
-            player.backend.command('seek', 4, 'absolute+exact')
+            player.seek_to(4)
             wait(lambda: abs(player.position - 4) < .2)
             # The shipped defaults: Auto artifact removal runs RCA first or not at
             # all, Auto debanding runs PMP or nothing (never mpv's deband),

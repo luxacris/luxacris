@@ -1421,7 +1421,7 @@ class ViewFeature(PictureSize, Screenshots, Feature):
             self.backend.set('ab-loop-a', a)
             self.backend.set('ab-loop-b', b)
             # mpv loops when playback crosses B; we are at (or past) it, so start at A.
-            self.backend.command('seek', a, 'absolute+exact')
+            window.seek_to(a)
             window.show_text(f'Loop A–B: {precise(a)} → {precise(b)} · {self._loop_key()}: off', 3000)
         else:
             self._clear_loop()

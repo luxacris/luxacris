@@ -919,26 +919,43 @@ def test_a_new_video_waits_for_its_own_stream_metadata(bridge, viewing):
     assert w.page_stream == ''
 
 
-def test_end_during_an_unsettled_seek_belongs_to_the_old_frame(bridge):
-    import time
+def test_end_during_an_unsettled_seek_belongs_to_the_old_frame(bridge, monkeypatch):
     w = bridge.window
     w.loaded, w.page_stream, w.position, w.duration = True, 'recorded', 60, 60
     w.display.end_reached(True)
-    bridge.seeking = (20, time.monotonic(), False)
-    assert bridge.state()['end'] == ''
+    monkeypatch.setattr(w.backend, 'command', lambda *args: 1)
+    w.seek_to(20.0)             # the viewer's seek runs (PlayerWindow.seek_toward)
+    assert bridge.state()['end'] == '' and bridge.state()['seeking']
     bridge.page_video = 'aqz-KE-bpKQ'
     from io import BytesIO
     watcher = bridge.watcher = BytesIO()
     try:
         bridge._send_end()
         assert watcher.getvalue() == b''
-        bridge.seeking = None
+        w.end_seeks()
         bridge.page_video = 'Ab3_dE5-gH7'
         bridge.last_end = ''
         bridge._send_end()
         assert watcher.getvalue() == b''
         bridge.page_video = 'aqz-KE-bpKQ'
         bridge._send_end()
+        assert json.loads(watcher.getvalue())['end'] == 'finished'
+    finally:
+        bridge.watcher = None
+
+
+def test_moves_that_end_at_an_answer_push_the_end_then(bridge, monkeypatch):
+    """The viewer's seek at the end is refused: the end goes to the page at that answer, not at a later event."""
+    w = bridge.window
+    w.loaded, w.page_stream, w.position, w.duration = True, 'recorded', 60, 60
+    w.display.end_reached(True)
+    monkeypatch.setattr(w.backend, 'command', lambda *args: 1)
+    w.seek_to(20.0)
+    bridge.page_video = 'aqz-KE-bpKQ'
+    from io import BytesIO
+    watcher = bridge.watcher = BytesIO()
+    try:
+        w.backend.event.emit({'request_id': 1, 'error': 'error running command'})
         assert json.loads(watcher.getvalue())['end'] == 'finished'
     finally:
         bridge.watcher = None
@@ -1179,11 +1196,13 @@ def test_page_play_restarts_only_a_finished_video(bridge, monkeypatch, kind, pos
     w.loaded, w.page_stream, w.position, w.duration = True, kind, position, 156
     sent = []
     monkeypatch.setattr(w.backend, 'set', lambda *args: sent.append(args))
-    monkeypatch.setattr(w.backend, 'command', lambda *args: sent.append(args))
+    monkeypatch.setattr(w.backend, 'command', lambda *args: sent.append(args) or len(sent))
     for ended, pause in ((False, False), (True, True), (True, False)):
         w.display.end_reached(ended)
         bridge.handle({'action': 'pause', 'video': 'aqz-KE-bpKQ', 'value': pause})
     assert sent == [('pause', False), ('pause', True)] + ([('seek', 0, 'absolute+exact')] if replay else []) + [('pause', False)]
+    # the replay is the viewer's seek: the page's clock stands at the start until mpv has run it
+    assert (bridge.state()['seeking'], bridge.state()['position']) == ((True, 0.0) if replay else (False, position))
 
 
 @pytest.mark.parametrize('follow', [True, False])
@@ -1204,28 +1223,33 @@ def test_only_an_explicit_open_restores_a_minimized_window(bridge, monkeypatch, 
 
 
 def test_page_clock_holds_a_seek_target_and_stops_while_buffering(bridge, monkeypatch):
-    """An exact seek reports the old position until its frame is rendered: the status holds the
-    target until mpv restarts playback near it, so the page clock does not snap back."""
-    import luxacris.browser_bridge as B
+    """The page's seeks move the viewer's seek's target (PlayerWindow.seek_toward): the status holds it, 'seeking',
+    until the seek there has ended, whatever mpv's clock says meanwhile, so the page clock does not snap back; a
+    drag's seeks while one runs send nothing, the exact seek to the last one follows (the page holds no key), and
+    only the seek mpv ran last ends the hold."""
     w = bridge.window
     w.loaded, w.position, w.duration = True, 100.0, 600.0
     sent = []
-    monkeypatch.setattr(w.backend, 'command', lambda *args: sent.append(args))
-    now = [1000.0]
-    monkeypatch.setattr(B.time, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(w.backend, 'command', lambda *args: sent.append(args) or len(sent))
     bridge.handle({'action': 'seek', 'video': 'aqz-KE-bpKQ', 'value': 300.0})
-    assert sent[-1] == ('seek', 300.0, 'absolute+exact')
+    assert sent == [('seek', 300.0, 'absolute+exact')]
     w._event({'event': 'property-change', 'name': 'time-pos', 'data': 100.5})   # before the seek
     assert bridge.state()['position'] == 300.0 and bridge.state()['seeking'] is True   # the page clock stands
-    bridge._event({'event': 'playback-restart'})
-    assert bridge.state()['position'] == 300.0      # restarted, but its time-pos is not in yet
-    w._event({'event': 'property-change', 'name': 'time-pos', 'data': 300.04})
-    assert bridge.state()['position'] == 300.04 and bridge.seeking is None and bridge.state()['seeking'] is False
-    # A seek mpv never completes stops holding after SEEK_HOLD_S.
-    bridge.handle({'action': 'seek', 'video': 'aqz-KE-bpKQ', 'value': 500.0})
-    assert bridge.state()['position'] == 500.0
-    now[0] += bridge.SEEK_HOLD_S + 0.1
-    assert bridge.state()['position'] == 300.04
+    for value in (310.0, 320.0, 330.0):
+        bridge.handle({'action': 'seek', 'video': 'aqz-KE-bpKQ', 'value': value})
+    assert len(sent) == 1 and bridge.state()['position'] == 330.0
+    w._event({'request_id': 1, 'error': 'success'})
+    w._event({'event': 'seek'})
+    w._event({'event': 'playback-restart'})
+    assert sent[1:] == [('seek', 330.0, 'absolute+exact')] and bridge.state()['seeking'] is True
+    assert bridge.state()['position'] == 330.0                      # mpv's clock is still the old picture's
+    w._event({'request_id': 2, 'error': 'success'})
+    w._event({'event': 'seek'})
+    w._event({'event': 'property-change', 'name': 'time-pos', 'data': 330.0})
+    w._event({'event': 'playback-restart'})
+    assert len(sent) == 2 and bridge.state()['position'] == 330.0 and bridge.state()['seeking'] is False
+    w._event({'event': 'property-change', 'name': 'time-pos', 'data': 330.04})
+    assert bridge.state()['position'] == 330.04
     assert bridge.state()['buffering'] is False
     bridge._event({'event': 'property-change', 'name': 'paused-for-cache', 'data': True})
     assert bridge.state()['buffering'] is True

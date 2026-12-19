@@ -119,9 +119,9 @@ def test_the_digit_row_seeks_on_layouts_that_type_symbols_there(kind, tmp_path, 
     try:
         routed(monkeypatch, window, window.video)
         assert press(K.Key_Ampersand, 0x31, '&') is True
-        assert seen == [K.Key_Ampersand, K.Key_1] and calls == [('seek', 10, 'absolute-percent+exact')]
-        assert press(K.Key_Agrave, 0x30, '\u00e0') is True and calls == [('seek', 0, 'absolute-percent+exact')]
-        assert press(K.Key_Egrave, 0x37, '\u00e8') is True and calls == [('seek', 70, 'absolute-percent+exact')]
+        assert seen == [K.Key_Ampersand, K.Key_1] and calls == [('seek', 10.0, 'absolute+exact')]   # 10 % of 100 s
+        assert press(K.Key_Agrave, 0x30, '\u00e0') is True and calls == [('seek', 0.0, 'absolute+exact')]
+        assert press(K.Key_Egrave, 0x37, '\u00e8') is True and calls == [('seek', 70.0, 'absolute+exact')]
         assert press(K.Key_1, 0x31, '1', M.ShiftModifier) is True and seen == [K.Key_1]   # Shift: the digit itself
         assert press(K.Key_At, 0x30, '@', M.ControlModifier | M.AltModifier) is False and calls == []   # AltGr+à
         assert press(K.Key_Ampersand, 0xBA, '&') is False and calls == []      # another key typing "&"
