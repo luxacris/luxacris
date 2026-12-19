@@ -74,8 +74,8 @@ text and guides.
 
 Each page answers one problem and stands alone: what it looks like, what the player does, how to use it, what
 it needs and its limits, each claim as the user guide or a plugin page has it, with a link there. A new page
-goes into [the sitemap](../site/sitemap.xml) with the day it last changed (`lastmod`), into the guide index
-and onto the front page; [the site's tests](../tests/test_site.py) fail until it is.
+goes into [the sitemap](../site/sitemap.xml) with the day it last changed (`lastmod`), into the guide index,
+onto the front page and into every page's Guides menu; [the site's tests](../tests/test_site.py) fail until it is.
 
 The marks are exact copies from [the brand directory](brand/). When replacing pictures, inspect the new files,
 update the [credits](dev/third-party.md) and follow [the picture checks](../tests/test_shipped_images.py).

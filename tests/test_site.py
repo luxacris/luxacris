@@ -24,7 +24,8 @@ BLOB = REPO + '/blob/main/'
 RAW = 'https://raw.githubusercontent.com/luxacris/luxacris/main/'
 API = 'https://api.github.com/repos/luxacris/luxacris/releases/latest'
 NOT_FOUND = '404.html'
-# The problem pages, as the front page lists them: a new one goes here, on the front page, in the sitemap and llms.txt.
+# The guides, as the front page and the Guides menu list them: a new one goes here, on the front page, in every
+# page's Guides menu, in the sitemap and llms.txt.
 GUIDES = ['hdr.html', 'banding.html', 'upscaling.html', 'artifacts.html', 'judder.html', 'youtube.html',
           'older-gpu.html', 'sound.html', 'shader-pack.html']
 INDEXED = ['index.html', *GUIDES]
@@ -52,7 +53,7 @@ class Page(HTMLParser):
     def handle_starttag(self, tag, attrs):
         self.handle_startendtag(tag, attrs)
         if tag not in VOID:
-            self.open.append((tag, dict(attrs)))
+            self.open.append(self.tags[-1])
 
     def handle_startendtag(self, tag, attrs):
         self.tags.append((tag, dict(attrs)))
@@ -79,10 +80,18 @@ class Page(HTMLParser):
         """The text inside every element of this tag (whose attributes include `match`), joined."""
         return ' '.join(text for opened, text in self.text if self.inside(opened, element, match)).strip()
 
+    def elements(self, tag, element, **match):
+        """Every element of `tag` inside an element of this tag (whose attributes include `match`)."""
+        return [found for found, opened in zip(self.tags, self.within)
+                if found[0] == tag and self.inside(opened, element, match)]
+
     def links(self, element, **match):
         """The address of every link inside every element of this tag (whose attributes include `match`)."""
-        return [attrs['href'] for (tag, attrs), opened in zip(self.tags, self.within)
-                if tag == 'a' and self.inside(opened, element, match)]
+        return [attrs['href'] for _, attrs in self.elements('a', element, **match)]
+
+    def texts(self, element):
+        """The pieces of text inside this one element, each with the elements it sits in."""
+        return [(opened, text) for opened, text in self.text if any(e is element for e in opened)]
 
     def visible(self):
         return ' '.join(text for opened, text in self.text if not any(tag == 'head' for tag, _ in opened))
@@ -151,6 +160,32 @@ def test_site_and_app_identify_the_same_player_and_download(page):
 def test_the_site_is_its_pages_and_the_front_page_lists_every_problem_page(page):
     assert sorted(path.name for path in SITE.glob('*.html')) == sorted(PAGES)
     assert page.links('ul', **{'class': 'cards'}) == GUIDES
+
+
+def test_every_page_carries_the_guides_menu_with_its_own_page_marked(pages):
+    """The header's Guides menu: the front page's guides first, then each guide by its breadcrumb's name."""
+    names = ['All guides', *(pages[name].content('span', **{'aria-current': 'page'}) for name in GUIDES)]
+    targets = [('index.html', 'guides'), *((name, '') for name in GUIDES)]
+    for page in pages.values():
+        menu = {'class': 'guides'}
+        assert [attrs for _, attrs in page.elements('details', 'nav', **{'aria-label': 'Main'})] == [menu], page.name
+        assert page.attrs('details') == [menu] and page.content('summary') == 'Guides', page.name
+        entries = page.elements('a', 'details', **menu)
+        assert [local_target(page, attrs['href']) for _, attrs in entries] == targets, page.name
+        assert [' '.join(text for _, text in page.texts(entry)) for entry in entries] == names, page.name
+        marked = [local_target(page, attrs['href'])[0] for _, attrs in entries if attrs.get('aria-current') == 'page']
+        assert marked == ([page.name] if page.name in GUIDES else []), page.name
+        # The section's old name, replaced by Guides everywhere
+        assert 'what it helps with' not in (SITE / page.name).read_text(encoding='utf-8').casefold(), page.name
+
+
+def test_every_tile_on_the_front_page_is_one_link_that_ends_in_its_cue(page):
+    tiles = page.elements('a', 'ul', **{'class': 'cards'})
+    assert len(page.elements('li', 'ul', **{'class': 'cards'})) == len(tiles) == len(GUIDES)
+    assert all(page.inside(opened, 'a', {}) for opened, _ in page.text if page.inside(opened, 'ul', {'class': 'cards'}))
+    for tile in tiles:
+        opened, text = page.texts(tile)[-1]
+        assert text == 'Read the guide' and page.inside(opened, 'span', {'class': 'cue'}), tile
 
 
 def test_every_page_has_one_h1_and_a_title_and_description_of_its_own(pages):
