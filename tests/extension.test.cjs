@@ -3920,9 +3920,6 @@ test('overlay geometry clips player UI, survives focus loss, and hides a backgro
   p.w.document.querySelector('.ytp-chrome-bottom').replaceWith(bar);
   const tracker=p.w.LuxAcrisOverlay();const frame=tracker.frame(true);
   assert.equal(frame.visible,true);assert.equal(frame.rect.width,800);
-  // The page's scroll outside full screen (the player keeps a report for a size only for the page at its scroll).
-  Object.defineProperty(p.w,'scrollY',{value:300,configurable:true});
-  assert.deepEqual([...tracker.frame(true).scroll],[0,300]);
   assert.equal(frame.rect.height,380); // Fit the entire picture above controls; never crop subtitles.
   assert.ok(frame.holes.some(h=>h.y===400 && h.height===70));
   // Fullscreen keeps one picture size whether or not the controls show: visible
@@ -3930,7 +3927,7 @@ test('overlay geometry clips player UI, survives focus loss, and hides a backgro
   const player=p.w.document.querySelector('#movie_player');
   player.classList.add('luxacris-attached','ytp-fullscreen');
   const shown=tracker.frame(true);
-  assert.equal(shown.rect.height,450);assert.equal(shown.scroll,null);
+  assert.equal(shown.rect.height,450);
   assert.ok(shown.holes.some(h=>h.y===400 && h.height===70));
   player.classList.add('luxacris-controls-idle');
   const idle=tracker.frame(true);
