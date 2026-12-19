@@ -179,13 +179,27 @@ def test_every_page_carries_the_guides_menu_with_its_own_page_marked(pages):
         assert 'what it helps with' not in (SITE / page.name).read_text(encoding='utf-8').casefold(), page.name
 
 
-def test_every_tile_on_the_front_page_is_one_link_that_ends_in_its_cue(page):
+def test_every_tile_on_the_front_page_is_one_link_led_by_its_title_with_no_words_repeated(page):
     tiles = page.elements('a', 'ul', **{'class': 'cards'})
     assert len(page.elements('li', 'ul', **{'class': 'cards'})) == len(tiles) == len(GUIDES)
     assert all(page.inside(opened, 'a', {}) for opened, _ in page.text if page.inside(opened, 'ul', {'class': 'cards'}))
-    for tile in tiles:
-        opened, text = page.texts(tile)[-1]
-        assert text == 'Read the guide' and page.inside(opened, 'span', {'class': 'cue'}), tile
+    pieces = [page.texts(tile) for tile in tiles]
+    assert all(page.inside(texts[0][0], 'strong', {}) for texts in pieces), 'a tile its title does not lead'
+    # Words every tile says are a cue in words: the title's sign says it
+    assert not set.intersection(*({text for _, text in texts} for texts in pieces))
+
+
+def test_one_chevron_signs_a_page_of_the_site_and_every_tile_s_title_carries_it():
+    """One rule draws the chevron (the Guides menu turns it down), a tile's title among its users; it moves on hover
+    only where motion is welcome. The stylesheet's rules, not the pixels."""
+    css = re.sub(r'/\*.*?\*/', '', (SITE / 'style.css').read_text(encoding='utf-8'), flags=re.S)
+    rules = [([s.strip() for s in selectors.split(',')], body)
+             for selectors, body in re.findall(r'([^{}]+)\{([^{}]*)\}', css)]
+    drawn = [selectors for selectors, body in rules if 'border-width: 0 2px 2px 0' in body]
+    assert len(drawn) == 1 and '.cards strong::after' in drawn[0], drawn
+    calm, = re.findall(r'@media \(prefers-reduced-motion: no-preference\) \{(.*?)\n\}', css, re.S)
+    moves = re.compile(r'\btranslate\s*:')
+    assert moves.search(calm) and not moves.search(css.replace(calm, ''))
 
 
 def test_every_page_has_one_h1_and_a_title_and_description_of_its_own(pages):

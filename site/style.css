@@ -42,6 +42,16 @@ a:focus-visible { outline: 2px solid white; outline-offset: 3px; }
   background: currentColor;
   clip-path: polygon(15% 75%, 65% 25%, 25% 25%, 25% 15%, 85% 15%, 85% 75%, 75% 75%, 75% 32%, 22% 82%);
 }
+/* The chevron: after a tile's title it opens a page of this site (.out's arrow leaves the site); turned down, the
+   Guides menu */
+.guides summary::after, .cards strong::after {
+  content: "";
+  flex: none;
+  width: .4em;
+  height: .4em;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+}
 
 header, footer, nav {
   display: flex;
@@ -112,14 +122,7 @@ section p + p { margin-top: 1rem; }
   list-style: none;
 }
 .guides summary::-webkit-details-marker { display: none; }
-.guides summary::after {
-  content: "";
-  width: .4em;
-  height: .4em;
-  border: solid currentColor;
-  border-width: 0 2px 2px 0;
-  transform: translateY(-25%) rotate(45deg);
-}
+.guides summary::after { transform: translateY(-25%) rotate(45deg); }
 .guides[open] summary::after { transform: translateY(25%) rotate(-135deg); }
 .guides summary:hover { text-decoration: underline; }
 .guides summary:focus-visible { outline: 2px solid white; outline-offset: 3px; }
@@ -152,9 +155,7 @@ section p + p { margin-top: 1rem; }
   list-style: none;
 }
 .cards a {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
+  display: block;
   height: 100%;
   box-sizing: border-box;
   padding: .9rem 1.1rem 1rem;
@@ -163,11 +164,21 @@ section p + p { margin-top: 1rem; }
   background: #151517;
 }
 .cards a:hover, .cards a:focus-visible { border-color: #a3a3ad; background: #1c1c1f; text-decoration: none; }
-.cards strong { display: block; color: var(--text); font-weight: 600; line-height: 1.3; }
-.cards a > span { display: block; margin-top: .35rem; color: #a3a3ad; font-size: .9em; line-height: 1.4; }
-.cards .cue { margin-top: auto; padding-top: .75rem; color: var(--beam); font-weight: 600; }
-.cards .cue::after { content: "\203A"; content: "\203A" / ""; margin-left: .4em; }
-.cards a:hover .cue, .cards a:focus-visible .cue { text-decoration: underline; }
+.cards strong {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: .75rem;
+  color: var(--text);
+  font-weight: 600;
+  line-height: 1.3;
+}
+.cards strong::after { margin: .42em .3em 0 0; color: var(--beam); transform: rotate(-45deg); }
+.cards span { display: block; margin-top: .35rem; color: #a3a3ad; font-size: .9em; line-height: 1.4; }
+@media (prefers-reduced-motion: no-preference) {
+  .cards strong::after { transition: translate .15s ease-out; }
+  .cards a:hover strong::after, .cards a:focus-visible strong::after { translate: .25rem 0; }
+}
 
 /* A problem's page */
 .crumbs { justify-content: flex-start; gap: .5rem; color: #a3a3ad; font-size: .95rem; }
@@ -207,7 +218,7 @@ kbd {
 .trio figure { margin: 0; }
 .trio img { display: block; width: 100%; height: auto; border-radius: .4rem; }
 .trio figcaption { margin-top: .4rem; color: #a3a3ad; font-size: .95rem; line-height: 1.35; }
-.trio .after figcaption { color: var(--beam); }
+.trio .after figcaption { color: var(--text); font-weight: 600; }
 .credit { margin-top: .75rem; color: #a3a3ad; font-size: .875rem; }
 article > .shot { margin-top: 2rem; }
 .get {

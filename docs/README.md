@@ -76,6 +76,8 @@ Each page answers one problem and stands alone: what it looks like, what the pla
 it needs and its limits, each claim as the user guide or a plugin page has it, with a link there. A new page
 goes into [the sitemap](../site/sitemap.xml) with the day it last changed (`lastmod`), into the guide index,
 onto the front page and into every page's Guides menu; [the site's tests](../tests/test_site.py) fail until it is.
+Links speak one language there, with no words added: yellow marks a link, the chevron "›" opens a page of the site
+(a tile's title carries it) and "↗" leaves the site; a link inside a sentence is underlined and carries neither.
 
 The marks are exact copies from [the brand directory](brand/). When replacing pictures, inspect the new files,
 update the [credits](dev/third-party.md) and follow [the picture checks](../tests/test_shipped_images.py).
