@@ -200,7 +200,8 @@ def test_the_extension_icons_are_current_renders(qt):
 # The user docs and the plugin pages, for the scans of one retired name (Chroma's below); link targets are
 # skipped. Every old ID in every file is the old-IDs guard's (tests/test_old_names.py).
 USER_DOCS = ['README.md', 'INSTALLER.md', 'COMPATIBILITY.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'PRIVACY.md',
-             'ROADMAP.md', 'SECURITY.md', 'docs/user-guide.md', 'site/index.html', 'site/llms.txt',
+             'ROADMAP.md', 'SECURITY.md', 'docs/user-guide.md', 'site/llms.txt',
+             *sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / 'site').glob('*.html')),
              *sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / 'docs' / 'user-guide').glob('*.md')),
              *sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / 'docs' / 'plugins').glob('*.md')),
              *sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / '.github' / 'ISSUE_TEMPLATE').glob('*.yml'))]

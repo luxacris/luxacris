@@ -254,14 +254,17 @@ them is missing there or differs (`mpv_sources`), and puts them, with `correspon
 
 No tracked picture shows a film, but the deck's: its slides show frames of one openly licensed film,
 Tears of Steel (CC) Blender Foundation | mango.blender.org, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/),
-cropped, scaled and processed as each slide says, with that credit on every slide that shows one.
-`tests/test_shipped_images.py` fails when a tracked image, video or PDF is not one of the deck's three
+cropped, scaled and processed as each slide says, with that credit on every slide that shows one. The
+website shows the film panels of two of those slides, cut out unscaled, with the same credit under them.
+`tests/test_shipped_images.py` fails when a tracked image, video or PDF is not one of these named
 files and lies outside the folders whose pictures the project draws or renders from synthetic input:
 
 | Folder | Made by |
 |---|---|
 | `docs/user-guide/` | `scripts/capture_user_guide.py`, from its synthetic clip (a drawn dusk sky over a dark band), off-screen |
 | `site/player.jpg` and `site/picture.jpg` | Two silent clips made from OpenAI ImageGen stills. Off-screen captures with the `Capture` API in `scripts/capture_user_guide.py`, using a custom `run` for the website. Mountain (`--clip ridge.mkv --start 7`) with `show_controls()` and `frame(menu=False)`. Sunset (`--clip sunset.mkv --start 12`) with `menu.options('deband')` and `frame()`. Both PNGs exported to JPEG with FFmpeg (`-c:v mjpeg -pix_fmt yuvj444p -q:v 1`). |
+| `site/post-processing.jpg` | `docs/user-guide/post-processing.png` saved as JPEG (quality 88, no chroma subsampling) |
+| `site/upscale-*.jpg` and `site/deband-*.jpg` | The three film panels of `docs/deck/slides/double.png` and of `deband.png`, each 512 × 512 at (128, 198), (672, 198) and (1216, 198), cut out unscaled and saved as JPEG (quality 90, no chroma subsampling); Tears of Steel, credited under them on the page (`tests/test_site.py`) |
 | `site/breakout-*` and `site/preview.jpg` | Unchanged marks from `docs/brand/` and a social preview made from the dark lockup, website text and the player screenshot, rendered at 1280 × 640 in headless Chrome. The download arrow in `site/index.html` was drawn for the site. |
 | `docs/brand/png/`, `docs/brand/concepts.html` | `docs/brand/tools/build_brand.py`, offscreen Qt; the player mock-ups lie over a drawn frame (`docs/brand/mock-frame.png`, a dithered gradient) |
 | `luxacris/assets/`, `edge-extension/icons/app-*.png` | the Breakout mark |

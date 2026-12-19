@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HDR films on a PC: SDR monitor or HDR TV – Lux Acris</title>
+  <meta name="description" content="Play HDR10 and HLG films on Windows: tone-mapped for an ordinary monitor, or sent as HDR to an HDR TV, with Windows HDR turned on and off for each film.">
+  <link rel="canonical" href="https://luxacris.com/hdr.html">
+  <link rel="icon" type="image/png" sizes="16x16" href="breakout-16.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="breakout-32.png">
+  <link rel="icon" type="image/png" sizes="256x256" href="breakout-256.png">
+  <meta name="theme-color" content="#0f0f10">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://luxacris.com/hdr.html">
+  <meta property="og:site_name" content="Lux Acris">
+  <meta property="og:title" content="HDR films on a PC: SDR monitor or HDR TV – Lux Acris">
+  <meta property="og:description" content="Play HDR10 and HLG films on Windows: tone-mapped for an ordinary monitor, or sent as HDR to an HDR TV, with Windows HDR turned on and off for each film.">
+  <meta property="og:image" content="https://luxacris.com/preview.jpg">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="Lux Acris video player for Windows showing a hiker in the mountains.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="style.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {"@type": "ListItem", "position": 1, "name": "Home", "item": "https://luxacris.com/"},
+      {"@type": "ListItem", "position": 2, "name": "HDR films", "item": "https://luxacris.com/hdr.html"}
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header>
+    <a href="./"><img class="brand" src="breakout-lockup-dark.svg" width="144" height="40" alt="Lux Acris"></a>
+    <nav aria-label="Main">
+      <a href="./#problems">What it helps with</a>
+      <a href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide.md">User guide</a>
+      <a class="out" href="https://github.com/luxacris/luxacris">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="./">Home</a><span aria-hidden="true">›</span><span aria-current="page">HDR films</span>
+    </nav>
+    <article>
+      <h1>HDR films on an SDR screen or an HDR TV</h1>
+      <p class="lead">An HDR film holds more brightness and colour than an ordinary screen can show. Sent to that
+        screen as it is, it looks grey and washed out. On an HDR TV connected to a PC, Windows HDR has to be on for
+        the film, and while it is on, other apps look different.</p>
+
+      <h2 id="sdr-screen">On an ordinary (SDR) screen</h2>
+      <p>The player tone-maps HDR10 and HLG video for the screen: it fits the film’s range of brightness into the
+        screen’s and follows the picture’s brightness as the film plays. For HDR10 files on this PC,
+        <strong>Measure scenes ahead</strong> (on by default) measures each scene a few seconds before it shows, so
+        the tone curve fits the whole scene from its first frame instead of following each frame.</p>
+
+      <h2 id="hdr-tv">On an HDR TV or monitor</h2>
+      <p>The player sends the film to the display as HDR. <strong>Turn on Windows HDR for HDR video</strong> (on by
+        default) turns Windows HDR on when an HDR film starts and off again when it ends. HDR you turned on yourself
+        stays on. Many TVs go black for a moment while they switch; the picture follows once they have.</p>
+      <p>A scene the display can show as it is needs no tone mapping. A scene brighter than the display’s peak is
+        fitted to it, by the player or, if you choose, by the display (<strong>HDR ▸ Tone mapping by</strong>).
+        HDR films are made for a dark room: in a brighter one, <strong>HDR ▸ Room</strong> set to Dim or Bright
+        raises the dark and middle tones and leaves the brightest as they are.</p>
+
+      <h2 id="sdr-video">SDR video while Windows HDR is on</h2>
+      <p>With Windows HDR on, SDR video (most TV, web video, DVDs and standard Blu-rays) is shown as SDR, at the
+        brightness Windows uses for SDR content. <strong>Brighter SDR</strong> gives it a brighter white.
+        <strong>Expand to HDR</strong> (off by default) stretches its highlights toward a peak: an effect, not the
+        original picture.</p>
+      <p>YouTube videos in the desktop player get the same: HDR on an HDR display, or tone-mapped on an SDR one.
+        On <a href="youtube.html">other sites</a> the browser extension leaves HDR video unprocessed.</p>
+
+      <h2 id="how">How to use it</h2>
+      <p>Nothing needs switching on. To see what happens, or to change it:</p>
+      <ol>
+        <li>Open the film: <strong>Open file…</strong> (<kbd>Ctrl</kbd>+<kbd>O</kbd>), or drop it on the window.</li>
+        <li>Open the <strong>HDR</strong> menu (its button on the console). Its first line says what the display gets.</li>
+        <li>On an HDR TV, leave <strong>Turn on Windows HDR for HDR video</strong> on. Where it cannot act, its row
+          says why; then turn HDR on yourself in Windows (<strong>Settings ▸ Display ▸ Use HDR</strong>), and the
+          picture follows within a few seconds.</li>
+        <li>In a lit room, try <strong>HDR ▸ Room</strong>: Dim or Bright.</li>
+        <li>Press <kbd>I</kbd>: the overlay shows the film’s format, the tone mapping and what the display gets.</li>
+      </ol>
+
+      <h2 id="needs">What it needs</h2>
+      <ul>
+        <li>Windows 10 or 11 (x64) and a graphics card and driver with Vulkan or Direct3D 11.</li>
+        <li>For HDR output, a display with HDR that Windows offers HDR for. Turning Windows HDR on by itself needs
+          Windows 11 24H2 or later.</li>
+        <li>HDR10 or HLG video: files, Blu-ray folders and images that are not encrypted, and YouTube.</li>
+        <li>Measure scenes ahead decodes the film a second time on the graphics card and takes about half a GB of
+          video memory at 4K.</li>
+      </ul>
+
+      <h2 id="limits">Limits</h2>
+      <ul>
+        <li>Measure scenes ahead works for files on this PC, not for web videos, and only for HDR10 without
+          dynamic metadata: other formats carry their own scene data.</li>
+        <li>Windows HDR applies to the whole display: while it is on, the other apps look as Windows shows SDR apps
+          in HDR.</li>
+        <li>Discs and online videos have no header the player can read ahead, so their first frames may still use
+          the last video’s settings.</li>
+        <li>HDR output was tested on one AMD graphics card. On NVIDIA and Intel cards it is expected to work but has
+          not been tested here (<a href="https://github.com/luxacris/luxacris/blob/main/COMPATIBILITY.md#gpus">Compatibility</a>).</li>
+      </ul>
+
+      <h2 id="more">Related</h2>
+      <ul>
+        <li><a href="judder.html">Judder and the TV’s refresh rate</a></li>
+        <li><a href="sound.html">Surround sound to a receiver or a TV</a></li>
+        <li><a href="banding.html">Bands in skies and dark scenes</a></li>
+        <li>The user guide: <a href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide.md#hdr-colour-and-the-display">HDR, colour and the display</a></li>
+      </ul>
+
+      <aside class="get">
+        <a class="download" href="https://github.com/luxacris/luxacris/releases/latest">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M11 3h2v10.2l4.3-4.3 1.4 1.4L12 17l-6.7-6.7 1.4-1.4 4.3 4.3V3ZM3 15h2v4h14v-4h2v6H3z"/>
+          </svg>
+          Download from GitHub
+        </a>
+        <small>Free and open source · Windows 10 and 11, 64-bit (x64)</small>
+      </aside>
+    </article>
+  </main>
+
+  <footer>
+    <p>No account or telemetry.</p>
+    <nav aria-label="Project">
+      <a href="https://github.com/luxacris/luxacris/blob/main/PRIVACY.md">Privacy</a>
+      <a href="https://github.com/luxacris/luxacris">Source code</a>
+      <a href="https://github.com/luxacris/luxacris/blob/main/CHANGELOG.md">Release history</a>
+    </nav>
+  </footer>
+</body>
+</html>

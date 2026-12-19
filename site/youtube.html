@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>YouTube in a desktop player with picture processing – Lux Acris</title>
+  <meta name="description" content="Play YouTube videos in a desktop player straight from the YouTube page, with HDR, upscaling and debanding. In Edge and Chrome, process other sites’ videos too.">
+  <link rel="canonical" href="https://luxacris.com/youtube.html">
+  <link rel="icon" type="image/png" sizes="16x16" href="breakout-16.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="breakout-32.png">
+  <link rel="icon" type="image/png" sizes="256x256" href="breakout-256.png">
+  <meta name="theme-color" content="#0f0f10">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://luxacris.com/youtube.html">
+  <meta property="og:site_name" content="Lux Acris">
+  <meta property="og:title" content="YouTube in a desktop player with picture processing – Lux Acris">
+  <meta property="og:description" content="Play YouTube videos in a desktop player straight from the YouTube page, with HDR, upscaling and debanding. In Edge and Chrome, process other sites’ videos too.">
+  <meta property="og:image" content="https://luxacris.com/preview.jpg">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="Lux Acris video player for Windows showing a hiker in the mountains.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="style.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {"@type": "ListItem", "position": 1, "name": "Home", "item": "https://luxacris.com/"},
+      {"@type": "ListItem", "position": 2, "name": "YouTube and other sites", "item": "https://luxacris.com/youtube.html"}
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header>
+    <a href="./"><img class="brand" src="breakout-lockup-dark.svg" width="144" height="40" alt="Lux Acris"></a>
+    <nav aria-label="Main">
+      <a href="./#problems">What it helps with</a>
+      <a href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide.md">User guide</a>
+      <a class="out" href="https://github.com/luxacris/luxacris">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="./">Home</a><span aria-hidden="true">›</span><span aria-current="page">YouTube and other sites</span>
+    </nav>
+    <article>
+      <h1>YouTube in a desktop player</h1>
+      <p class="lead">You want YouTube with the picture of a desktop player, in HDR on the TV or on a second screen,
+        without giving up the page: its comments, its recommendations, the next video.</p>
+
+      <h2 id="what">What the player does</h2>
+      <p>With the browser extension, a switch appears next to the gear in YouTube’s player controls. Turned on, the
+        video plays in the desktop player, and YouTube’s page stays as it is. By default the picture sits over the
+        page’s own player (<strong>In the page</strong>) and follows scrolling, resizing, zoom and YouTube’s full
+        screen. <strong>Detached window</strong> moves it into the player’s own window, on a second screen for
+        example, without reloading the stream.</p>
+      <p>YouTube’s play and pause, seek bar, volume and keys drive the player. Its gear menu holds the player’s
+        Audio, Subtitles/CC, Playback speed, Quality, Picture size, Screenshots, HDR output, Post-processing and
+        Playback location. The video gets the picture processing of your own files: Artifact removal, Debanding
+        and Sharpening on Auto, Rescale with Double, Motion’s Auto, and <a href="hdr.html">HDR</a> on an HDR
+        display. When the video ends, YouTube sees it end and decides what follows.</p>
+
+      <h2 id="other-sites">Other sites, in the browser itself</h2>
+      <p>On sites other than YouTube, in Edge and Chrome, the extension can process the video in the page, on your
+        graphics card. Open the extension’s popup on a page with a video and turn on <strong>Picture
+        processing</strong>; the browser asks once for access to that site. Artifact removal, Debanding and
+        Sharpening start on Auto, Rescale on On, and Noise reduction off. <strong>Compare original</strong> in the
+        popup, or <kbd>B</kbd> with the video in view, shows the page’s own picture.</p>
+      <p>Some videos cannot be processed, and the popup says why: protected (DRM) video, which covers the big
+        streaming services; HDR video; a video the site loads from another address without allowing it to be read;
+        and any video in a browser without WebGPU.</p>
+
+      <h2 id="how">How to set it up</h2>
+      <ol>
+        <li>Run the installer and keep the browser connections you want: Edge, Chrome or Firefox.</li>
+        <li>Open <strong>Browser setup</strong> (it opens at the end of the installer, and is in the Start menu). For
+          Edge and Chrome it shows the extension’s folder to load in the browser’s Developer mode; for Firefox it
+          names the signed add-on to install.</li>
+        <li>In Browser setup, choose <strong>Download yt-dlp…</strong>, or use your own copy of yt-dlp. Some sites
+          also need Deno, which it downloads the same way.</li>
+        <li>Refresh YouTube and turn on the switch next to the gear.</li>
+      </ol>
+
+      <h2 id="needs">What it needs</h2>
+      <ul>
+        <li>Windows 10 or 11 (x64), and Edge, Chrome or Firefox 140 or later.</li>
+        <li>yt-dlp, a separate open-source program. The player downloads it when you ask, and only uses the download
+          when it matches the checksums yt-dlp signs.</li>
+        <li>For other sites: Edge or Chrome with WebGPU, and an SDR video that is not protected.</li>
+      </ul>
+
+      <h2 id="limits">Limits</h2>
+      <ul>
+        <li>Picture processing on other sites is off in Firefox: Firefox does not say whether a video is HDR.</li>
+        <li>No account sign-in is copied unless you turn on <strong>Use my browser sign-in</strong>, and
+          age-restricted or private videos are not promised to play.</li>
+        <li>Use one browser at a time to control the player: control from several at once has not been tested.</li>
+        <li>What was checked in each browser is on the
+          <a href="https://github.com/luxacris/luxacris/blob/main/COMPATIBILITY.md#browsers">compatibility page</a>.</li>
+        <li>Follow the terms of each site whose videos you open.</li>
+      </ul>
+
+      <h2 id="more">Related</h2>
+      <ul>
+        <li><a href="hdr.html">HDR films on an SDR screen or an HDR TV</a></li>
+        <li><a href="judder.html">Judder and the refresh rate</a></li>
+        <li><a href="artifacts.html">Blocky or noisy video</a></li>
+        <li>Install guide: <a href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide/install.md#add-the-browser-extension">Add the browser extension</a></li>
+        <li>The user guide: <a href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide.md#videos-from-the-browser">Videos from the browser</a> and <a href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide.md#picture-processing-on-other-sites">Picture processing on other sites</a></li>
+      </ul>
+
+      <aside class="get">
+        <a class="download" href="https://github.com/luxacris/luxacris/releases/latest">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M11 3h2v10.2l4.3-4.3 1.4 1.4L12 17l-6.7-6.7 1.4-1.4 4.3 4.3V3ZM3 15h2v4h14v-4h2v6H3z"/>
+          </svg>
+          Download from GitHub
+        </a>
+        <small>Free and open source · Windows 10 and 11, 64-bit (x64)</small>
+      </aside>
+    </article>
+  </main>
+
+  <footer>
+    <p>No account or telemetry.</p>
+    <nav aria-label="Project">
+      <a href="https://github.com/luxacris/luxacris/blob/main/PRIVACY.md">Privacy</a>
+      <a href="https://github.com/luxacris/luxacris">Source code</a>
+      <a href="https://github.com/luxacris/luxacris/blob/main/CHANGELOG.md">Release history</a>
+    </nav>
+  </footer>
+</body>
+</html>

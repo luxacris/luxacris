@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Upscaling DVDs, 720p and 1080p on a 4K screen – Lux Acris</title>
+  <meta name="description" content="Watch DVDs, 720p and 1080p video on a 4K screen with a learned 2× doubler, full-resolution colour and deinterlacing, all on Auto. Free for Windows.">
+  <link rel="canonical" href="https://luxacris.com/upscaling.html">
+  <link rel="icon" type="image/png" sizes="16x16" href="breakout-16.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="breakout-32.png">
+  <link rel="icon" type="image/png" sizes="256x256" href="breakout-256.png">
+  <meta name="theme-color" content="#0f0f10">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://luxacris.com/upscaling.html">
+  <meta property="og:site_name" content="Lux Acris">
+  <meta property="og:title" content="Upscaling DVDs, 720p and 1080p on a 4K screen – Lux Acris">
+  <meta property="og:description" content="Watch DVDs, 720p and 1080p video on a 4K screen with a learned 2× doubler, full-resolution colour and deinterlacing, all on Auto. Free for Windows.">
+  <meta property="og:image" content="https://luxacris.com/preview.jpg">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="Lux Acris video player for Windows showing a hiker in the mountains.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="style.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {"@type": "ListItem", "position": 1, "name": "Home", "item": "https://luxacris.com/"},
+      {"@type": "ListItem", "position": 2, "name": "Upscaling", "item": "https://luxacris.com/upscaling.html"}
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header>
+    <a href="./"><img class="brand" src="breakout-lockup-dark.svg" width="144" height="40" alt="Lux Acris"></a>
+    <nav aria-label="Main">
+      <a href="./#problems">What it helps with</a>
+      <a href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide.md">User guide</a>
+      <a class="out" href="https://github.com/luxacris/luxacris">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="./">Home</a><span aria-hidden="true">›</span><span aria-current="page">Upscaling</span>
+    </nav>
+    <article>
+      <h1>Low-resolution video on a 4K screen</h1>
+      <p class="lead">On a 4K screen a 1080p film is enlarged twice in each direction, a 720p video three times and a
+        DVD about four. Plain scaling leaves the picture soft, and an old DVD may add combing on moving edges.</p>
+
+      <div class="trio">
+        <figure>
+          <img src="upscale-bilinear.jpg" width="512" height="512" loading="lazy"
+               alt="A man in a patterned shirt and a translucent jacket, enlarged four times with plain bilinear scaling: soft, the pattern smeared.">
+          <figcaption>Enlarged 4× with plain scaling (bilinear)</figcaption>
+        </figure>
+        <figure class="after">
+          <img src="upscale-double-max.jpg" width="512" height="512" loading="lazy"
+               alt="The same crop enlarged four times with Double Max: the shirt's pattern and the jacket's edges are much sharper.">
+          <figcaption>Enlarged 4× with Double Max</figcaption>
+        </figure>
+        <figure>
+          <img src="upscale-original.jpg" width="512" height="512" loading="lazy"
+               alt="The same crop from the 4K original.">
+          <figcaption>The original</figcaption>
+        </figure>
+      </div>
+      <p class="credit">Tears of Steel (CC) Blender Foundation | <a href="https://mango.blender.org/">mango.blender.org</a>,
+        <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>, cropped, scaled and processed as captioned.</p>
+
+      <h2 id="what">What the player does</h2>
+      <p><strong>Rescale</strong> is on by default and scales the picture to the window. Enlarged more than 1.6
+        times, the picture goes through <strong>Double</strong>, a learned 2× doubler, and then the rest of the way;
+        enlarged less, through <strong>Upscale</strong>, which keeps detail with few halos. Shown smaller than its
+        size, it goes through <strong>Downscale</strong>.</p>
+      <p>Most video stores its colour at half the resolution of its brightness. <strong>Chroma</strong> brings the
+        colour to full resolution and keeps more colour detail at edges. For an old DVD or a 1080i Blu-ray,
+        <strong>Deinterlacing</strong> (Auto) removes combing, and film carried in 3:2 pulldown, as on NTSC
+        DVDs, is shown at its own film rate.</p>
+      <p>Double comes in three models. <strong>Double Movie</strong>, the default, is for clean sources such as
+        films. <strong>Double Max</strong>, a larger model, runs with Vulkan on graphics cards with matrix cores: Fit to this GPU
+        takes it where the card has room. <strong>Double Stream</strong>, your choice, cleans up compressed video
+        while it doubles, with less GPU time and less faithful detail.</p>
+      <p>On 36 test scenes of live action, anime and text, each reduced to half size and doubled back, Double Movie
+        came closer to the original than the player’s sharp Lanczos scaling in every group. The
+        <a href="https://github.com/luxacris/luxacris/blob/main/docs/plugins/double.md#measured-against">Double page</a>
+        compares it with other upscalers too, losses included.</p>
+
+      <h2 id="how">How to use it</h2>
+      <ol>
+        <li>Play the video in full screen (<kbd>F</kbd>). Nothing needs switching on.</li>
+        <li>Open <strong>Post-processing</strong>: the <strong>Rescale</strong> row names what runs, for example
+          “On · Double → Upscale”.</li>
+        <li>The arrow beside its switch opens the <strong>Rescale pipeline</strong>: where Double starts, the Double
+          model, the scalers below and above 1× and the chroma upscaler. <strong>Reset to defaults</strong> undoes it
+          all.</li>
+        <li>Press <kbd>B</kbd> to compare with the original picture, plainly scaled, and <kbd>I</kbd> to see each
+          step that runs.</li>
+      </ol>
+
+      <h2 id="needs">What it needs</h2>
+      <ul>
+        <li>A graphics card and driver with Vulkan or Direct3D 11. On the test PC’s card (an AMD Radeon RX 9070 XT),
+          Double Movie took 3.25 ms per frame from 1080p to 2160p on Vulkan with matrix cores, and 7.08 ms on
+          Direct3D 11.</li>
+        <li>Double Max: a graphics card with matrix cores, on Vulkan.</li>
+        <li>Video in 4:2:0 or 4:2:2 colour at 8 to 12 bits for Double and Chroma; Upscale and Downscale take any.</li>
+      </ul>
+
+      <h2 id="limits">Limits</h2>
+      <ul>
+        <li>Each frame is enlarged on its own: on grain, rain and moving water the detail can shimmer a little.</li>
+        <li>The measurements are of test scenes reduced to half size, at 8-bit SDR and 10-bit HDR, on one graphics
+          card: no real DVD, and no HLG.</li>
+        <li>On a slower card, <a href="older-gpu.html">Fit to this GPU</a> puts a lighter model or Upscale in
+          Double’s place, and the Rescale row says so.</li>
+      </ul>
+
+      <h2 id="more">Related</h2>
+      <ul>
+        <li><a href="artifacts.html">Blocky or noisy video</a></li>
+        <li><a href="banding.html">Bands in skies and dark scenes</a></li>
+        <li><a href="older-gpu.html">A laptop or an older graphics card</a></li>
+        <li>The user guide: <a href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide.md#the-post-processing-rows">the Post-processing rows</a></li>
+      </ul>
+
+      <aside class="get">
+        <a class="download" href="https://github.com/luxacris/luxacris/releases/latest">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M11 3h2v10.2l4.3-4.3 1.4 1.4L12 17l-6.7-6.7 1.4-1.4 4.3 4.3V3ZM3 15h2v4h14v-4h2v6H3z"/>
+          </svg>
+          Download from GitHub
+        </a>
+        <small>Free and open source · Windows 10 and 11, 64-bit (x64)</small>
+      </aside>
+    </article>
+  </main>
+
+  <footer>
+    <p>No account or telemetry.</p>
+    <nav aria-label="Project">
+      <a href="https://github.com/luxacris/luxacris/blob/main/PRIVACY.md">Privacy</a>
+      <a href="https://github.com/luxacris/luxacris">Source code</a>
+      <a href="https://github.com/luxacris/luxacris/blob/main/CHANGELOG.md">Release history</a>
+    </nav>
+  </footer>
+</body>
+</html>

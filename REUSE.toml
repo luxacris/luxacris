@@ -22,8 +22,8 @@ SPDX-License-Identifier = "GPL-3.0-or-later"
 # examples in it are also available under the licence of the code they come from.
 [[annotations]]
 path = ["**/*.md", "docs/user-guide/*.png", "docs/brand/mock-frame.png", "docs/dev/fit-to-gpu-flow.html",
-        ".github/ISSUE_TEMPLATE/*.yml", "site/index.html", "site/style.css", "site/*.txt", "site/sitemap.xml",
-        "site/player.jpg", "site/picture.jpg"]
+        ".github/ISSUE_TEMPLATE/*.yml", "site/*.html", "site/style.css", "site/*.txt", "site/sitemap.xml",
+        "site/player.jpg", "site/picture.jpg", "site/post-processing.jpg"]
 SPDX-FileCopyrightText = "2026 The Lux Acris authors"
 SPDX-License-Identifier = "CC-BY-4.0"
 
@@ -40,6 +40,13 @@ SPDX-License-Identifier = "CC-BY-4.0"
 path = "docs/deck/lux-acris.pdf"
 SPDX-FileCopyrightText = ["2026 The Lux Acris authors", "Blender Foundation (the frames of Tears of Steel)"]
 SPDX-License-Identifier = "CC-BY-4.0 AND LicenseRef-LuxAcris-Logo"
+
+# The website's before/after pictures: the film panels of two of those slides, cut out unscaled. Frames
+# of Tears of Steel, used under CC BY 3.0 as above and credited under the pictures on each page.
+[[annotations]]
+path = ["site/upscale-*.jpg", "site/deband-*.jpg"]
+SPDX-FileCopyrightText = ["2026 The Lux Acris authors", "Blender Foundation (the frames of Tears of Steel)"]
+SPDX-License-Identifier = "CC-BY-4.0"
 
 # The CI workflows: GPL-3.0-or-later, as the tooling they run.
 [[annotations]]

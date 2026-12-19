@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 The Lux Acris authors
 """The pictures guard: no film frame in the repository's pictures but the deck's (docs/deck/: one openly
-licensed film, credited on each slide); every other tracked image, video or PDF is one the project draws,
+licensed film, credited on each slide) and the website's panels cut out of two of its slides (credited
+under them); every other tracked image, video or PDF is one the project draws,
 or renders from synthetic input (docs/dev/third-party.md, "Images and clips").
 
 Each tracked picture lies in a folder whose generator makes it (GENERATED) and is listed, with its SHA-256,
@@ -41,16 +42,23 @@ GENERATED = {
     'luxacris/shaders/luxacris-bluenoise128.r16': 'luxacris/dither.py (a generated blue-noise texture)',
     'site/player.jpg': 'off-screen player capture, synthetic mountain scene',
     'site/picture.jpg': 'off-screen picture settings capture, synthetic sunset',
+    'site/post-processing.jpg': 'docs/user-guide/post-processing.png as JPEG',
     'site/preview.jpg': 'the dark lockup, website text and player capture',
     'site/breakout-lockup-dark.svg': 'the dark lockup from docs/brand/svg',
     'site/breakout-16.png': 'the 16 px mark from docs/brand/png',
     'site/breakout-32.png': 'the 32 px mark from docs/brand/png',
     'site/breakout-256.png': 'the 256 px mark from docs/brand/png',
-    # the one open film, credited (third-party.md): these three files and no folder
+    # the one open film, credited (third-party.md): these files and no folder
     'docs/deck/lux-acris.pdf': 'the deck, as its own export to PDF',
     'docs/deck/slides/double.png': 'a page of the deck, rendered and scaled, its film panels not scaled',
     'docs/deck/slides/deband.png': 'a page of the deck, rendered and scaled, its film panels not scaled',
     'docs/deck/slides/hdr.png': 'a page of the deck, rendered and scaled',
+    'site/upscale-bilinear.jpg': 'the first film panel of docs/deck/slides/double.png, cut out unscaled',
+    'site/upscale-double-max.jpg': 'the second film panel of docs/deck/slides/double.png, cut out unscaled',
+    'site/upscale-original.jpg': 'the third film panel of docs/deck/slides/double.png, cut out unscaled',
+    'site/deband-encode.jpg': 'the first film panel of docs/deck/slides/deband.png, cut out unscaled',
+    'site/deband-deband.jpg': 'the second film panel of docs/deck/slides/deband.png, cut out unscaled',
+    'site/deband-original.jpg': 'the third film panel of docs/deck/slides/deband.png, cut out unscaled',
 }
 # Documents that may embed pictures as data: URIs, and the sheet's one photo-like picture.
 EMBEDS = {'docs/brand/concepts.html'}

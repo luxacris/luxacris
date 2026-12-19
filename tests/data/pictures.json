@@ -99,9 +99,16 @@
 "site/breakout-256.png": "b4209e72beaef9a20c752b4c5805669f9049e62fa57e468e9254e31162ca5077",
 "site/breakout-32.png": "dad72f03231276d97100777684f013e19524d01242656a97387a9be582806944",
 "site/breakout-lockup-dark.svg": "b292d06d7e0a6686918f19a34f98780b2b05cd2d14b931b10c3ed40938007574",
+"site/deband-deband.jpg": "ea4a689788b5ee552bfa58fcd12dda84ae322518f8e92cd7bd304a2f94869867",
+"site/deband-encode.jpg": "7f35b442b28a8bc5655a6f6b595c60e5adcdb2e62a1432900cf2454c3545d580",
+"site/deband-original.jpg": "0be43ffc7013fa2b17ec428d8f52ed1ff7bb1d2c01cb9e4e053e0d22de3f1a80",
 "site/picture.jpg": "23e8d4ab5aa5b148c3ec6e1d1f882726b384aeff7460bd9daba25509540e1a82",
 "site/player.jpg": "e5b6a45e1155aed8020e445ccf7e5ab7198b968709bf7725dd60054c15dd2ba4",
+"site/post-processing.jpg": "737bfef1c53b778a43478c3363d44041eef632128cf6bb4875344cc2dea5ea88",
 "site/preview.jpg": "15b2f4af5dfc8dedbafaeacefa2538b99527452c825982d3ae56cc9dea10d789",
+"site/upscale-bilinear.jpg": "b3d6b41f223558f4525c734abaeabe32396e52621be6391008f90b2e00b235ee",
+"site/upscale-double-max.jpg": "81b58dd3d47db6a112724ca9fd4a46a6a8a8f4b46df2571c68a60e2ba5a247ff",
+"site/upscale-original.jpg": "3bc0096bf05c844fe96e71f403977340947cd099d388c11d8e8522c96bddc167",
 "tests/data/golden/inputs/restore.mkv": "287c39bfe6cded1675bf2a3d407baced22187c69575f6f0b36693445b3832db2",
 "tests/data/golden/inputs/restore10.mkv": "daf074accbf5e1a61dee4623eb1299963145e2d1a496a536fc2fb14e65fea4a1"
 }

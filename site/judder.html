@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Film judder on a PC: refresh rate and smooth motion – Lux Acris</title>
+  <meta name="description" content="24 fps films stutter on a 60 Hz screen. The player switches the display to the film’s rate, evens out frame times where it cannot, and smooths motion if you ask.">
+  <link rel="canonical" href="https://luxacris.com/judder.html">
+  <link rel="icon" type="image/png" sizes="16x16" href="breakout-16.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="breakout-32.png">
+  <link rel="icon" type="image/png" sizes="256x256" href="breakout-256.png">
+  <meta name="theme-color" content="#0f0f10">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://luxacris.com/judder.html">
+  <meta property="og:site_name" content="Lux Acris">
+  <meta property="og:title" content="Film judder on a PC: refresh rate and smooth motion – Lux Acris">
+  <meta property="og:description" content="24 fps films stutter on a 60 Hz screen. The player switches the display to the film’s rate, evens out frame times where it cannot, and smooths motion if you ask.">
+  <meta property="og:image" content="https://luxacris.com/preview.jpg">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="Lux Acris video player for Windows showing a hiker in the mountains.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="style.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {"@type": "ListItem", "position": 1, "name": "Home", "item": "https://luxacris.com/"},
+      {"@type": "ListItem", "position": 2, "name": "Judder and refresh rate", "item": "https://luxacris.com/judder.html"}
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header>
+    <a href="./"><img class="brand" src="breakout-lockup-dark.svg" width="144" height="40" alt="Lux Acris"></a>
+    <nav aria-label="Main">
+      <a href="./#problems">What it helps with</a>
+      <a href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide.md">User guide</a>
+      <a class="out" href="https://github.com/luxacris/luxacris">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="./">Home</a><span aria-hidden="true">›</span><span aria-current="page">Judder and refresh rate</span>
+    </nav>
+    <article>
+      <h1>Judder, the refresh rate and smooth motion</h1>
+      <p class="lead">Films run at 24 frames a second, and most PC screens and TVs refresh 60 times a second. 60 is
+        not a multiple of 24, so the frames take turns staying on screen for 3 refreshes and for 2. In a slow pan
+        that uneven rhythm shows as a stutter: judder.</p>
+
+      <h2 id="match">The display switched to the film’s rate</h2>
+      <p><strong>Match the display to the video</strong> (<strong>Video ▸ Refresh rate</strong>, on by default)
+        switches the display to the film’s rate while it plays in full screen, or to a whole multiple of it where
+        the display has no such mode: 24 Hz for a 24 fps film, so no frame is held longer than another. The desktop
+        rate comes back when you leave full screen, close the file or quit. Many TVs also treat a 24 Hz signal as
+        film and use their film picture settings for it; this depends on the TV.</p>
+
+      <h2 id="even">Where the display cannot switch</h2>
+      <p>A laptop or a monitor may offer only 60 Hz. There, <strong>Motion</strong> on Auto (the default) turns on
+        <strong>Remove judder</strong>: every frame stays on screen for the same time. The film look stays, with no
+        extra smoothness. Auto never changes the display’s mode, and leaves Motion off where the frames already show
+        evenly.</p>
+
+      <h2 id="smooth">Smoother motion, if you want it</h2>
+      <p><strong>Partial</strong> and <strong>Smooth</strong> add pictures between the film’s frames when the
+        display is faster than the film: Partial part of the way, Smooth fully, with a new picture on every refresh.
+        <strong>Pictures per second</strong> sets how many; fewer take less of the graphics card. In full screen
+        they run the display at its highest rate while they are on. Smoother motion changes the look of a film, so
+        it is your choice, never Auto’s.</p>
+
+      <h2 id="sync">Frames in time with the display</h2>
+      <p><strong>Sync video to the display</strong> (on by default) times each frame to the display’s refresh and
+        changes the speed by at most 1 %, with the sound resampled to match. Without it the player keeps the picture
+        with the sound by dropping a frame now and then, which shows as a small jump.</p>
+
+      <h2 id="youtube">On YouTube</h2>
+      <p>In YouTube’s page, Motion’s Auto uses the refresh rate of the display showing the video: at 60 Hz it turns
+        Remove judder on for 24, 25 and 50 fps and leaves it off for 30 and 60 fps. The page keeps the desktop’s
+        rate, because the browser sits under the picture. To match the rate in full screen, choose
+        <strong>Playback location ▸ Detached window</strong> (<a href="youtube.html">YouTube in a desktop player</a>).</p>
+
+      <h2 id="how">How to use it</h2>
+      <ol>
+        <li>Play the film in full screen (<kbd>F</kbd>). The <strong>Video ▸ Refresh rate</strong> row shows the rate
+          in use, for example “On · 23.976 Hz”, or why it kept the display’s.</li>
+        <li>Open <strong>Post-processing ▸ Motion</strong>: its page says what Auto gives for this film and why.</li>
+        <li>For smoother motion, choose Partial or Smooth there and set Pictures per second. Picking Auto brings
+          Auto back.</li>
+        <li>If your TV takes a moment to switch, set <strong>Video ▸ Refresh rate ▸ Pause while the TV
+          switches</strong>, which holds the picture meanwhile.</li>
+      </ol>
+
+      <h2 id="needs">What it needs</h2>
+      <ul>
+        <li>Match: full screen, and a display that offers the film’s rate or a whole multiple of it. A rate the
+          display does not offer, or one at which Windows HDR turns off, is not used.</li>
+        <li>Motion: a graphics card and driver with Vulkan or Direct3D 11. Partial and Smooth need a display faster
+          than the film, and GPU time: where the card cannot keep up, Motion steps down to fewer pictures a second,
+          then to Remove judder, then off, and says so.</li>
+      </ul>
+
+      <h2 id="limits">Limits</h2>
+      <ul>
+        <li>At a camera cut the old shot stays until the new one starts, with no picture made up between them, but
+          Motion can miss a cut.</li>
+        <li>For 1.5 s after a start, a seek or a dropped frame, Motion adds pictures between the held drawings of
+          animation.</li>
+        <li>With Motion on, sound and subtitles follow one frame later.</li>
+        <li>If another program changes the refresh rate after the player switched it, the player leaves it there
+          until it restarts or you change the Refresh rate choice.</li>
+        <li>The <a href="https://github.com/luxacris/luxacris/blob/main/docs/plugins/motion.md#measured-against">Motion page</a>
+          gives its measurements, losses included.</li>
+      </ul>
+
+      <h2 id="more">Related</h2>
+      <ul>
+        <li><a href="hdr.html">HDR films on an SDR screen or an HDR TV</a></li>
+        <li><a href="older-gpu.html">A laptop or an older graphics card</a></li>
+        <li><a href="sound.html">Surround sound to a receiver or a TV</a></li>
+        <li>The user guide: <a href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide.md#refresh-rate">Refresh rate</a> and <a href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide.md#sync-to-the-display">Sync to the display</a></li>
+      </ul>
+
+      <aside class="get">
+        <a class="download" href="https://github.com/luxacris/luxacris/releases/latest">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M11 3h2v10.2l4.3-4.3 1.4 1.4L12 17l-6.7-6.7 1.4-1.4 4.3 4.3V3ZM3 15h2v4h14v-4h2v6H3z"/>
+          </svg>
+          Download from GitHub
+        </a>
+        <small>Free and open source · Windows 10 and 11, 64-bit (x64)</small>
+      </aside>
+    </article>
+  </main>
+
+  <footer>
+    <p>No account or telemetry.</p>
+    <nav aria-label="Project">
+      <a href="https://github.com/luxacris/luxacris/blob/main/PRIVACY.md">Privacy</a>
+      <a href="https://github.com/luxacris/luxacris">Source code</a>
+      <a href="https://github.com/luxacris/luxacris/blob/main/CHANGELOG.md">Release history</a>
+    </nav>
+  </footer>
+</body>
+</html>
