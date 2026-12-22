@@ -15,11 +15,14 @@ from xml.etree import ElementTree
 import pytest
 from PySide6.QtGui import QImageReader
 
+from luxacris import firefox_release
+
 ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / 'site'
 HOME = 'https://luxacris.com/'
 REPO = 'https://github.com/luxacris/luxacris'
 RELEASE = REPO + '/releases/latest'
+FILES = REPO + '/releases/download/'
 BLOB = REPO + '/blob/main/'
 RAW = 'https://raw.githubusercontent.com/luxacris/luxacris/main/'
 API = 'https://api.github.com/repos/luxacris/luxacris/releases/latest'
@@ -28,12 +31,33 @@ NOT_FOUND = '404.html'
 # page's Guides menu, in the sitemap and llms.txt.
 GUIDES = ['hdr.html', 'banding.html', 'upscaling.html', 'artifacts.html', 'judder.html', 'youtube.html',
           'older-gpu.html', 'sound.html', 'shader-pack.html']
-INDEXED = ['index.html', *GUIDES]
+INSTALL = 'install.html'
+INDEXED = ['index.html', INSTALL, *GUIDES]
 PAGES = [*INDEXED, NOT_FOUND]
 # Outside addresses a page may link to, besides the project's own: each one added on purpose.
 OUTSIDE = {'https://mango.blender.org/', 'https://creativecommons.org/licenses/by/3.0/'}
 FILM_CREDIT = 'Tears of Steel (CC) Blender Foundation'
 VOID = {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr'}
+
+
+def release_files():
+    """(version, {kind: address}) of the files the site hands out: those of the newest version whose CHANGELOG entry
+    is dated, as a release's is. The Firefox add-on is the release's own where the front page says so (it is recorded
+    only once it is out), else the newest one recorded."""
+    from scripts.build_release import asset_names
+    log = (ROOT / 'CHANGELOG.md').read_text(encoding='utf-8')
+    version = re.search(r'^## (\d+\.\d+\.\d+) \(\d{4}-\d\d-\d\d\)$', log, re.M)[1]
+    number = lambda text: tuple(map(int, text.split('.')))
+    signed = [entry['version'] for entry in json.loads((ROOT / 'installer/firefox-releases.json').read_bytes())]
+    own = firefox_release.download(version) in (SITE / 'index.html').read_text(encoding='utf-8')
+    add_on = version if own else max((v for v in signed if number(v) <= number(version)), key=number)
+    names = asset_names(version)
+    return version, {**{kind: f'{FILES}v{version}/{names[kind]}' for kind in ('installer', 'extension', 'shader_pack')},
+                     'firefox': firefox_release.download(add_on)}
+
+
+def checksums(files):
+    return {files[kind] + '.sha256' for kind in ('installer', 'shader_pack')}
 
 
 def address(name):
@@ -151,8 +175,10 @@ def test_site_and_app_identify_the_same_player_and_download(page):
     assert app['softwareRequirements'] == 'Graphics card and driver with Vulkan or Direct3D 11 support'
     assert 'graphics card and driver that support Vulkan or Direct3D 11' in page.content('p')
     assert app['offers']['price'] == 0 and app['isAccessibleForFree'] is True
+    version, files = release_files()
     download, = [a['href'] for a in page.attrs('a') if a.get('class') == 'download']
-    assert download == app['offers']['url'] == RELEASE
+    assert download == app['downloadUrl'] == app['offers']['url'] == files['installer']
+    assert app['softwareVersion'] == version
     shots = [a['href'] for a in page.attrs('a') if a.get('class') == 'shot']
     assert app['screenshot'] == [HOME + shot for shot in shots] == [HOME + 'player.jpg', HOME + 'picture.jpg']
 
@@ -179,6 +205,61 @@ def test_every_page_carries_the_guides_menu_with_its_own_page_marked(pages):
         assert 'what it helps with' not in (SITE / page.name).read_text(encoding='utf-8').casefold(), page.name
 
 
+def test_every_page_leads_to_the_install_page_with_the_page_itself_marked(pages):
+    for page in pages.values():
+        entries = [attrs for _, attrs in page.elements('a', 'nav', **{'aria-label': 'Main'})
+                   if local_target(page, attrs['href']) == (INSTALL, '')]
+        assert [entry.get('aria-current') for entry in entries] == ['page' if page.name == INSTALL else None], page.name
+
+
+def test_every_download_is_a_file_of_the_newest_release(pages):
+    """Pages, text index and README hand out one version's files, and say that version and the size beside them. A
+    release moves them all; that the files are there: scripts/check_site_downloads.py, as the site is published."""
+    version, files = release_files()
+    texts = {name: (SITE / name).read_text(encoding='utf-8') for name in [*PAGES, 'llms.txt']}
+    texts['README.md'] = (ROOT / 'README.md').read_text(encoding='utf-8')
+    found = {name: set(re.findall(re.escape(FILES) + r'[^"\s)]+', text)) for name, text in texts.items()}
+    assert set.union(*found.values()) == {*files.values(), *checksums(files)}
+    assert found['index.html'] == found['llms.txt'] == set(files.values())
+    assert found['README.md'] == {files['installer']}
+    for name in [INSTALL, *GUIDES]:
+        button, = [a['href'] for a in pages[name].attrs('a') if a.get('class') == 'download']
+        assert button == files['shader_pack' if name == 'shader-pack.html' else 'installer'], name
+    size = pages['index.html'].data()[0]['mainEntity']['fileSize']
+    for name in ('index.html', INSTALL):
+        assert f'Version {version} · about {size} · ' in pages[name].content('small'), name
+    setups = {name for text in texts.values() for name in re.findall(r'LuxAcris-Setup-\d[\w.]*-x64\.exe', text)}
+    assert setups == {files['installer'].rpartition('/')[2]}
+    assert f'Download Setup {version}]' in texts['README.md']
+
+
+def test_a_download_is_the_file_its_words_promise(pages):
+    """Every link to a release's file, on the pages, in the text index and in README; a version in the words too."""
+    _, files = release_files()
+    links = [(page.name, link[1]['href'], ' '.join(text for _, text in page.texts(link)))
+             for page in pages.values() for link in page.tags if link[0] == 'a']
+    for name in ('site/llms.txt', 'README.md'):
+        text = (ROOT / name).read_text(encoding='utf-8')
+        links += [(name, ref, words) for words, ref in re.findall(r'\[([^][]+)\]\(([^)]+)\)', text)]
+    links = [link for link in links if link[1].startswith(FILES)]
+    assert len(links) > 20
+    for name, ref, words in links:
+        kind = next((kind for word, kind in (('Firefox', 'firefox'), ('Edge', 'extension'), ('hader', 'shader_pack'))
+                     if word in words), 'shader_pack' if name == 'shader-pack.html' else 'installer')
+        assert ref == files[kind] + ('.sha256' if 'checksum' in words else ''), (name, words)
+        assert all(f'/v{number}/' in ref for number in re.findall(r'\d+\.\d+\.\d+', words)), (name, words)
+
+
+def test_a_link_s_sign_says_where_it_leads(pages):
+    """The arrow down: a file; the arrow out: another site; the chevron: a page of this one."""
+    kinds = {'file': lambda page, ref: ref.startswith(FILES), 'on': local_target,
+             'out': lambda page, ref: urlsplit(ref).scheme and not ref.startswith(FILES)}
+    signed = [(page, a['class'], a['href']) for page in pages.values() for a in page.attrs('a') if a.get('class') in kinds]
+    assert {sign for _, sign, _ in signed} == set(kinds)
+    for page, sign, ref in signed:
+        assert kinds[sign](page, ref), (page.name, sign, ref)
+
+
 def test_every_tile_on_the_front_page_is_one_link_led_by_its_title_with_no_words_repeated(page):
     tiles = page.elements('a', 'ul', **{'class': 'cards'})
     assert len(page.elements('li', 'ul', **{'class': 'cards'})) == len(tiles) == len(GUIDES)
@@ -201,7 +282,7 @@ def test_one_chevron_signs_a_page_of_the_site_and_every_tile_s_title_carries_it(
     only where motion is welcome. The stylesheet's rules, not the pixels."""
     css, rules = stylesheet()
     drawn = [selectors for selectors, body in rules if 'border-width: 0 2px 2px 0' in body]
-    assert len(drawn) == 1 and '.cards strong::after' in drawn[0], drawn
+    assert len(drawn) == 1 and {'.cards strong::after', '.on::after'} <= set(drawn[0]), drawn
     calm, = re.findall(r'@media \(prefers-reduced-motion: no-preference\) \{(.*?)\n\}', css, re.S)
     moves = re.compile(r'\btranslate\s*:')
     assert moves.search(calm) and not moves.search(css.replace(calm, ''))
@@ -239,8 +320,8 @@ def test_every_indexed_page_names_its_address_for_search_and_sharing(pages):
     assert pages[NOT_FOUND].link('canonical') == [] and 'og:url' not in pages[NOT_FOUND].meta()
 
 
-def test_every_guide_has_its_breadcrumb_trail_in_the_page_and_its_data(pages):
-    for name in GUIDES:
+def test_every_page_below_the_front_has_its_breadcrumb_trail_in_the_page_and_its_data(pages):
+    for name in [INSTALL, *GUIDES]:
         page = pages[name]
         trail, = page.data()
         assert trail['@context'] == 'https://schema.org' and trail['@type'] == 'BreadcrumbList', name
@@ -308,6 +389,8 @@ def test_every_link_out_points_at_a_real_doc_or_a_known_address(pages):
     from test_clean_text import heading_anchors
 
     index = (SITE / 'llms.txt').read_text(encoding='utf-8')
+    _, files = release_files()
+    known = {REPO, RELEASE, API, *OUTSIDE, *files.values(), *checksums(files), *map(address, INDEXED)}
     links = [(page.name, a['href']) for page in pages.values() for a in page.attrs('a')]
     links += [('llms.txt', ref) for ref in re.findall(r'\]\(([^)]+)\)', index)]
     for where, link in links:
@@ -318,14 +401,13 @@ def test_every_link_out_points_at_a_real_doc_or_a_known_address(pages):
             if fragment:
                 assert fragment in heading_anchors(path.read_text(encoding='utf-8')), (where, link)
         elif urlsplit(link).scheme:
-            known = {REPO, RELEASE, API, *OUTSIDE, *(address(name) for name in INDEXED)}
             assert link in known, (where, link)
 
 
 def test_the_front_page_and_text_index_point_to_the_install_and_user_guides(page):
     links = [a['href'] for a in page.attrs('a')]
     assert {REPO, BLOB + 'PRIVACY.md', BLOB + 'docs/user-guide.md', BLOB + 'docs/user-guide.md#picture-settings',
-            BLOB + 'docs/user-guide/install.md#add-the-browser-extension', BLOB + 'COMPATIBILITY.md'} <= set(links)
+            BLOB + 'COMPATIBILITY.md', INSTALL + '#youtube', INSTALL + '#warning'} <= set(links)
     index = (SITE / 'llms.txt').read_text(encoding='utf-8')
     assert index.startswith('# Lux Acris\n')
     # The short guide must stand alone if the reader cannot open GitHub.
@@ -424,8 +506,11 @@ def test_website_is_published_manually_from_main_only():
     package, deploy = workflow.split('\n  deploy:\n')
     assert re.findall('^ +if:.*$', workflow, re.M) == ["    if: github.ref == 'refs/heads/main'"]
     assert "\n  package:\n    if: github.ref == 'refs/heads/main'\n" in package
-    assert '          persist-credentials: false\n' in package
-    assert re.search(r'^      - uses: actions/upload-pages-artifact@.+\n        with:\n          path: site$', package, re.M)
+    assert '          persist-credentials: false\n          sparse-checkout: |\n            site\n            scripts\n' in package
+    upload = re.search(r'^      - uses: actions/upload-pages-artifact@.+\n        with:\n          path: site$', package, re.M)
+    # A site that hands out a file that is not there is not packaged: the step before stops the run.
+    check = package.index('\n        run: python3 scripts/check_site_downloads.py\n')
+    assert check < upload.start() and 'continue-on-error' not in package
     assert '    needs: package\n' in deploy
     assert '    permissions:\n      pages: write\n      id-token: write\n' in deploy
     assert re.search(r'^        uses: actions/deploy-pages@', deploy, re.M)

@@ -68,8 +68,9 @@ link. When two places disagree, the owner is right and the other place is fixed.
 
 Preview the site with a static server on `site/` (`python -m http.server 8000 -d site`, then
 `http://localhost:8000/`). The [Publish website workflow](../.github/workflows/pages.yml) publishes only
-`site/` when run manually on `main`. Use the stable release link so the next release needs no edit to the
-site. Keep the [guide index](../site/llms.txt) and each page's structured data consistent with the visible
+`site/` when run manually on `main`. Downloads link the newest release's files themselves, on the site and in the
+[README](../README.md), so a release moves them ([release.md](dev/release.md#the-checklist), step 1). The workflow
+stops while one of the files is not there (`scripts/check_site_downloads.py`). Keep the [guide index](../site/llms.txt) and each page's structured data consistent with the visible
 text and guides.
 
 Each page answers one problem and stands alone: what it looks like, what the player does, how to use it, what
@@ -77,7 +78,8 @@ it needs and its limits, each claim as the user guide or a plugin page has it, w
 goes into [the sitemap](../site/sitemap.xml) with the day it last changed (`lastmod`), into the guide index,
 onto the front page and into every page's Guides menu; [the site's tests](../tests/test_site.py) fail until it is.
 Links speak one language there, with no words added: yellow marks a link, the chevron "›" opens a page of the site
-(a tile's title carries it) and "↗" leaves the site; a link inside a sentence is underlined and carries neither.
+(a tile's title carries it), "↗" leaves the site and the arrow down to a line is a file; a link inside a sentence is
+underlined and carries none.
 
 The marks are exact copies from [the brand directory](brand/). When replacing pictures, inspect the new files,
 update the [credits](dev/third-party.md) and follow [the picture checks](../tests/test_shipped_images.py).

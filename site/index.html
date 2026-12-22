@@ -37,6 +37,9 @@
       "sameAs": "https://github.com/luxacris/luxacris",
       "applicationCategory": "MultimediaApplication",
       "operatingSystem": ["Windows 10 (x64)", "Windows 11 (x64)"],
+      "softwareVersion": "1.2.0",
+      "downloadUrl": "https://github.com/luxacris/luxacris/releases/download/v1.2.0/LuxAcris-Setup-1.2.0-x64.exe",
+      "fileSize": "130 MB",
       "softwareRequirements": "Graphics card and driver with Vulkan or Direct3D 11 support",
       "description": "Play local files and YouTube videos with GPU upscaling, debanding and HDR tone mapping.",
       "screenshot": ["https://luxacris.com/player.jpg", "https://luxacris.com/picture.jpg"],
@@ -48,7 +51,7 @@
       "offers": {
         "@type": "Offer",
         "price": 0,
-        "url": "https://github.com/luxacris/luxacris/releases/latest"
+        "url": "https://github.com/luxacris/luxacris/releases/download/v1.2.0/LuxAcris-Setup-1.2.0-x64.exe"
       }
     }
   }
@@ -73,7 +76,7 @@
           <li><a href="shader-pack.html">Shaders for mpv</a></li>
         </ul>
       </details>
-      <a href="#browser">Browser add-on</a>
+      <a href="install.html">Install</a>
       <a href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide.md">User guide</a>
       <a class="out" href="https://github.com/luxacris/luxacris">GitHub</a>
     </nav>
@@ -84,13 +87,15 @@
       <div>
         <h1>A video player for Windows</h1>
         <p>Play local files and YouTube videos with GPU upscaling, debanding and HDR tone mapping.</p>
-        <a class="download" href="https://github.com/luxacris/luxacris/releases/latest">
+        <a class="download" href="https://github.com/luxacris/luxacris/releases/download/v1.2.0/LuxAcris-Setup-1.2.0-x64.exe">
           <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <path d="M11 3h2v10.2l4.3-4.3 1.4 1.4L12 17l-6.7-6.7 1.4-1.4 4.3 4.3V3ZM3 15h2v4h14v-4h2v6H3z"/>
           </svg>
-          Download from GitHub
+          Download
         </a>
-        <small>Free and open source · Windows 10 and 11, 64-bit (x64)</small>
+        <small>Version 1.2.0 · about 130 MB · Windows 10 and 11, 64-bit (x64)</small>
+        <small>Free and open source. Windows may warn about the file:
+          <a href="install.html#warning">what it shows, and why</a>.</small>
       </div>
       <a class="shot" href="player.jpg">
         <img src="player.jpg" width="1280" height="720" fetchpriority="high"
@@ -141,7 +146,24 @@
       <div>
         <p>Play YouTube videos in the desktop player without leaving the page, or move them to a second screen.
           The add-on works with Edge, Chrome and Firefox 140 or later. Edge and Chrome can also process supported SDR videos on other sites.</p>
-        <a class="out" href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide/install.md#add-the-browser-extension">Set up the add-on</a>
+        <a class="on" href="install.html#youtube">Set up the add-on</a>
+      </div>
+    </section>
+
+    <section id="downloads">
+      <h2>Downloads</h2>
+      <div>
+        <ul class="files">
+          <li><a class="file" href="https://github.com/luxacris/luxacris/releases/download/v1.2.0/LuxAcris-Setup-1.2.0-x64.exe">The player</a>
+            <span>One Setup file for your own films and for YouTube.</span></li>
+          <li><a class="file" href="https://github.com/luxacris/luxacris/releases/download/v1.1.0/LuxAcris-Firefox-1.1.0.xpi">Add-on for Firefox</a>
+            <span>Open this link in Firefox and confirm. Install the player first.</span></li>
+          <li><a class="file" href="https://github.com/luxacris/luxacris/releases/download/v1.2.0/LuxAcris-Extension-1.2.0.zip">Add-on for Edge and Chrome</a>
+            <span>Comes with the player: Browser setup shows its folder. This zip is the same add-on by itself.</span></li>
+          <li><a class="file" href="https://github.com/luxacris/luxacris/releases/download/v1.2.0/LuxAcris-Shader-Pack-1.2.0.zip">Shaders for your own mpv</a>
+            <span>The picture plugins and a sample mpv.conf.</span></li>
+        </ul>
+        <a class="out" href="https://github.com/luxacris/luxacris/releases/latest">All files and checksums</a>
       </div>
     </section>
 
@@ -150,8 +172,7 @@
       <div>
         <p>Windows 10 or 11, 64-bit (x64).
           You’ll need a graphics card and driver that support Vulkan or Direct3D 11.
-          On GitHub, choose the Setup .exe under Assets.
-          For YouTube, install yt-dlp from Browser setup. Some sites also need Deno.</p>
+          YouTube also needs yt-dlp and Deno, two free programs that Browser setup downloads when you ask.</p>
         <p>The heavier steps need a fast graphics card. On a slower one, <a href="older-gpu.html">Fit to this GPU</a> turns steps down.</p>
         <a class="out" href="https://github.com/luxacris/luxacris/blob/main/COMPATIBILITY.md">Compatibility</a>
       </div>

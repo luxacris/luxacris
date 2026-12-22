@@ -10,7 +10,7 @@ the [system requirements](../../README.md#system-requirements) first.
 
 ## Install
 
-1. Download `LuxAcris-Setup-<version>-x64.exe` from the
+1. Download `LuxAcris-Setup-<version>-x64.exe` with the button on [luxacris.com](https://luxacris.com/) or from the
    [releases page](https://github.com/luxacris/luxacris/releases) and run it. It installs for your Windows user, into
    `%LOCALAPPDATA%\Programs\Lux Acris`, and needs no administrator rights.
 2. Choose what to set up:
@@ -25,7 +25,8 @@ the [system requirements](../../README.md#system-requirements) first.
 
 The Start menu folder holds both players and **Browser setup**.
 
-Windows may warn about an unknown publisher or an uncommon download. Download the installer only from
+Windows may warn about an unknown publisher or an uncommon download:
+[what it shows, and why](https://luxacris.com/install.html#warning). Download the installer only from the website or
 the [releases page](https://github.com/luxacris/luxacris/releases), and compare its SHA-256 checksum with the `.sha256` file published
 beside it.
 
@@ -38,8 +39,9 @@ release notes name the signed add-on that works with this player and where to do
 If you already have that version, keep it. Before a compatible signed add-on is available, you can
 set up the connection and add the extension later.
 
-Open `about:addons`, choose **Extensions**, then open the gear menu and choose **Install Add-on From
-File…**. Select the XPI and confirm. Refresh YouTube and turn on the switch next to the gear. Videos
+In Firefox, open the add-on's link on [luxacris.com](https://luxacris.com/install.html#firefox), choose **Continue to
+Installation**, then **Add**. A downloaded XPI goes in by hand: open `about:addons`, choose **Extensions**, then open
+the gear menu and choose **Install Add-on From File…**, select the XPI and confirm. Refresh YouTube and turn on the switch next to the gear. Videos
 play in the page, as in Edge and Chrome, with the differences
 [COMPATIBILITY.md](../../COMPATIBILITY.md#firefox-on-windows) lists. In-page picture processing is off in Firefox.
 
@@ -75,7 +77,7 @@ not include. Streams, video files on the web and your own files play without it.
   **Video ▸ Addresses ▸ yt-dlp ▸ Download yt-dlp…**. It asks first, and uses the download only when
   it matches the checksums yt-dlp signs.
 
-Some sites also need Deno, a JavaScript runtime for yt-dlp. Use your own `deno.exe` on PATH, or
+YouTube, and some other sites, also need Deno, a JavaScript runtime for yt-dlp. Use your own `deno.exe` on PATH, or
 **Download Deno…** in the same places. Both places show the same page: which copy runs (one setting for both
 players), updates, and **Remove downloaded yt-dlp…** and **Remove downloaded Deno…** for what the player
 downloaded. Follow the terms of each site whose videos you open.

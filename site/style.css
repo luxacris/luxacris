@@ -34,17 +34,23 @@ a {
 }
 a:hover { text-decoration: underline; }
 a:focus-visible { outline: 2px solid white; outline-offset: 3px; }
-.out::after {
+.out::after, .file::after {
   content: "";
+  display: inline-block;
   margin-left: .35em;
   width: 1em;
   height: 1em;
   background: currentColor;
   clip-path: polygon(15% 75%, 65% 25%, 25% 25%, 25% 15%, 85% 15%, 85% 75%, 75% 75%, 75% 32%, 22% 82%);
 }
-/* The chevron: after a tile's title it opens a page of this site (.out's arrow leaves the site); turned down, the
-   Guides menu */
-.guides summary::after, .cards strong::after {
+/* The link is a file: an arrow down to a line */
+.file::after {
+  vertical-align: -.1em;
+  clip-path: polygon(45% 8%, 55% 8%, 55% 53%, 73% 35%, 80% 42%, 50% 72%, 50% 82%, 85% 82%, 85% 92%, 15% 92%, 15% 82%, 50% 82%, 50% 72%, 20% 42%, 27% 35%, 45% 53%);
+}
+/* The chevron: after a link or a tile's title it opens a page of this site (.out's arrow leaves the site); turned
+   down, the Guides menu */
+.guides summary::after, .cards strong::after, .on::after {
   content: "";
   flex: none;
   width: .4em;
@@ -74,7 +80,9 @@ section {
   font-size: clamp(1.0625rem, 1.48vw, 1.25rem);
   scroll-margin-top: 1rem;
 }
-section .out { margin-top: .5rem; font-weight: 600; color: var(--beam); }
+.on::after { margin-left: .45em; transform: rotate(-45deg); }
+section .out, section .on, .get .on, article .file { font-weight: 600; color: var(--beam); }
+section .out, section .on { margin-top: .5rem; }
 #player, #picture { align-items: center; padding: var(--space) 0; }
 #player { grid-template-columns: 35% 1fr; gap: 2rem 3%; }
 #player p {
@@ -143,7 +151,21 @@ section p + p { margin-top: 1rem; }
 .guides li:first-child { margin-bottom: .3rem; padding-bottom: .3rem; border-bottom: 1px solid var(--line); }
 .guides li a { display: flex; padding: 0 .8rem; border-radius: .35rem; }
 .guides li a:hover { background: #333338; text-decoration: none; }
-.guides [aria-current="page"] { color: var(--beam); font-weight: 600; }
+header [aria-current="page"] { color: var(--beam); font-weight: 600; }
+
+/* The files */
+.files { margin: 0; padding: 0; list-style: none; }
+.files li {
+  display: grid;
+  grid-template-columns: 18.5rem 1fr;
+  align-items: baseline;
+  gap: 0 1.5rem;
+  padding: .3rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.files li:first-child { padding-top: 0; }
+.files a { font-weight: 600; color: var(--beam); }
+.files span { color: #a3a3ad; font-size: .9em; line-height: 1.4; }
 
 /* The problems, as the way in */
 .cards {
@@ -192,13 +214,14 @@ article p + p, article p + ul, article p + ol, article ul + p, article ol + p { 
 article ul, article ol { margin: .75rem 0 0; padding-left: 1.35rem; }
 article li + li { margin-top: .5rem; }
 article strong { color: var(--text); font-weight: 600; }
-article p a, article li a, section p a, .credit a {
+article p a, article li a, section p a, small a, .credit a {
   display: inline;
   min-height: 0;
   text-decoration: underline;
   text-decoration-color: #7a7a84;
 }
-article p a:hover, article li a:hover, section p a:hover { text-decoration-color: currentColor; }
+article p a:hover, article li a:hover, section p a:hover, small a:hover { text-decoration-color: currentColor; }
+article h3 { margin: 1.75rem 0 .5rem; color: var(--text); font-size: 1.1em; font-weight: 600; scroll-margin-top: 1rem; }
 .lead { color: var(--text); font-size: clamp(1.18rem, 1.7vw, 1.4rem); line-height: 1.45; }
 code { color: var(--text); font-family: Consolas, ui-monospace, monospace; font-size: .92em; }
 kbd {
@@ -219,6 +242,25 @@ kbd {
 .trio img { display: block; width: 100%; height: auto; border-radius: .4rem; }
 .trio figcaption { margin-top: .4rem; color: #a3a3ad; font-size: .95rem; line-height: 1.35; }
 .trio .after figcaption { color: var(--text); font-weight: 600; }
+/* Windows' warning, drawn: its two states, what to press outlined */
+.drawn { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; margin: 1.5rem 0 0; }
+.drawn + p { margin-top: 1.25rem; }
+.drawn figcaption { grid-column: 1 / -1; color: #a3a3ad; font-size: .95rem; }
+.window {
+  display: flex;
+  flex-direction: column;
+  padding: 1.1rem 1.25rem 1.25rem;
+  border: 1px solid transparent;          /* the window's edge where colours are forced */
+  border-radius: .3rem;
+  background: #06c;
+  color: white;
+  font-size: .9rem;
+  line-height: 1.4;
+}
+.window .title { font-size: 1.35rem; }
+.window .buttons { display: flex; justify-content: flex-end; gap: .75rem; margin-top: auto; padding-top: 1.25rem; }
+.window .buttons span { padding: .25rem 1rem; border: 1px solid white; }
+.window .press { outline: 3px solid var(--beam); outline-offset: 3px; }
 .credit { margin-top: .75rem; color: #a3a3ad; font-size: .875rem; }
 article > .shot { margin-top: 2rem; }
 .get {
@@ -231,6 +273,7 @@ article > .shot { margin-top: 2rem; }
   border-top: 1px solid var(--line);
 }
 .get small { margin: 0; }
+.get.first { margin-top: 1.75rem; padding: 0; border: 0; }
 
 @media (max-width: 58rem) {
   body { width: min(90%, 43rem); }
@@ -251,7 +294,8 @@ article > .shot { margin-top: 2rem; }
   .guides ul { position: static; width: auto; margin-bottom: .5rem; box-shadow: none; }
   header { gap: .5rem; padding-bottom: .75rem; }
   footer { padding-bottom: 1.5rem; }
-  .trio { grid-template-columns: 1fr; }
+  .trio, .drawn, .files li { grid-template-columns: 1fr; }
+  .files li { padding-bottom: .7rem; }
 }
 
 @media (max-width: 24rem) {
@@ -261,5 +305,5 @@ article > .shot { margin-top: 2rem; }
 
 @media (forced-colors: active) {
   .download, .cards a { outline: 1px solid LinkText; }
-  .out::after { forced-color-adjust: none; background: LinkText; }
+  .out::after, .file::after { forced-color-adjust: none; background: LinkText; }
 }

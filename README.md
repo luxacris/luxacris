@@ -3,7 +3,7 @@
 A free, open-source video player for Windows 10 and 11 (x64). Play local files and
 YouTube videos with GPU upscaling, debanding and HDR tone mapping.
 
-**[Download from GitHub](https://github.com/luxacris/luxacris/releases/latest)** ·
+**[Download Setup 1.2.0](https://github.com/luxacris/luxacris/releases/download/v1.2.0/LuxAcris-Setup-1.2.0-x64.exe)** ·
 [Installation and browser add-on](docs/user-guide/install.md) ·
 [User guide](docs/user-guide.md) · [Compatibility](COMPATIBILITY.md) · [Privacy](PRIVACY.md)
 
@@ -103,17 +103,18 @@ with Double Max in place of Double Movie.
   [COMPATIBILITY.md](COMPATIBILITY.md).
 - For the browser extension: Microsoft Edge, Google Chrome or Firefox 140 or later.
 - To open YouTube and other supported video pages in the desktop player, you need yt-dlp,
-  a separate open-source program. You can use your own copy or let the player download it when
-  you ask. Some sites also need Deno, which the player can download the same way.
+  a separate open-source program. YouTube also needs Deno, another one. You can use your own
+  copies or let the player download them when you ask.
 
 ## Install
 
-1. Download `LuxAcris-Setup-<version>-x64.exe` from the
-   [latest release](https://github.com/luxacris/luxacris/releases/latest) and run it. It installs
-   for your Windows user and needs no administrator rights. Choose the browser connections you want.
+1. Download [Setup](https://github.com/luxacris/luxacris/releases/download/v1.2.0/LuxAcris-Setup-1.2.0-x64.exe)
+   and run it. It installs for your Windows user and needs no administrator rights. Choose the browser
+   connections you want. All files and checksums are in the
+   [latest release](https://github.com/luxacris/luxacris/releases/latest).
 2. For the [browser add-on](docs/user-guide/install.md#add-the-browser-extension), open **Browser setup**.
    Edge and Chrome use Developer mode. Firefox uses the signed `.xpi` named in the guide.
-   For YouTube, install yt-dlp from Browser setup or use your own copy.
+   For YouTube, download yt-dlp and Deno from Browser setup or use your own copies.
 3. Start **Lux Acris** or **Lux Acris for the browser** from the Start menu.
 
 The [installation page](docs/user-guide/install.md) covers updates, uninstalling and running from

@@ -5,14 +5,18 @@
 By default, the player aims to keep the picture faithful to the master. Auto chooses which steps to run for each video.
 
 You’ll need a graphics card and driver that support Vulkan or Direct3D 11.
-On GitHub, choose the Setup .exe under Assets.
 
 The add-on works with Edge, Chrome and Firefox 140 or later. Edge and Chrome can also process supported SDR videos on other sites.
-For YouTube, install yt-dlp from Browser setup. Some sites also need Deno.
+YouTube also needs yt-dlp and Deno, two free programs that Browser setup downloads when you ask.
 
 ## Install
 
 - [Official website](https://luxacris.com/)
+- [The player's Setup file, version 1.2.0](https://github.com/luxacris/luxacris/releases/download/v1.2.0/LuxAcris-Setup-1.2.0-x64.exe)
+- [Install and first steps: Windows' warning, Setup, the first film, YouTube and the browser add-on](https://luxacris.com/install.html)
+- [Signed browser add-on for Firefox, version 1.1.0](https://github.com/luxacris/luxacris/releases/download/v1.1.0/LuxAcris-Firefox-1.1.0.xpi)
+- [Browser add-on for Edge and Chrome, also in the Setup file](https://github.com/luxacris/luxacris/releases/download/v1.2.0/LuxAcris-Extension-1.2.0.zip)
+- [Shader pack for other mpv players](https://github.com/luxacris/luxacris/releases/download/v1.2.0/LuxAcris-Shader-Pack-1.2.0.zip)
 - [Latest stable release with the installer, add-ons and SHA-256 checksums](https://github.com/luxacris/luxacris/releases/latest)
 - [Latest stable version, publication date and asset URLs in JSON](https://api.github.com/repos/luxacris/luxacris/releases/latest)
 - [Installation and browser add-on setup](https://github.com/luxacris/luxacris/blob/main/docs/user-guide/install.md) ([Markdown](https://raw.githubusercontent.com/luxacris/luxacris/main/docs/user-guide/install.md))

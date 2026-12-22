@@ -51,6 +51,7 @@
           <li><a href="shader-pack.html">Shaders for mpv</a></li>
         </ul>
       </details>
+      <a href="install.html">Install</a>
       <a href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide.md">User guide</a>
       <a class="out" href="https://github.com/luxacris/luxacris">GitHub</a>
     </nav>
@@ -89,20 +90,20 @@
 
       <h2 id="how">How to set it up</h2>
       <ol>
-        <li>Run the installer and keep the browser connections you want: Edge, Chrome or Firefox.</li>
-        <li>Open <strong>Browser setup</strong> (it opens at the end of the installer, and is in the Start menu). For
-          Edge and Chrome it shows the extension’s folder to load in the browser’s Developer mode; for Firefox it
-          names the signed add-on to install.</li>
-        <li>In Browser setup, choose <strong>Download yt-dlp…</strong>, or use your own copy of yt-dlp. Some sites
-          also need Deno, which it downloads the same way.</li>
+        <li>Run <a href="https://github.com/luxacris/luxacris/releases/download/v1.2.0/LuxAcris-Setup-1.2.0-x64.exe">Setup</a> and keep the browser connections you want: Edge, Chrome or Firefox.</li>
+        <li>Open <strong>Browser setup</strong> (it opens at the end of Setup, and is in the Start menu) and choose
+          <strong>Download yt-dlp…</strong> and <strong>Download Deno…</strong>, or use your own copies. YouTube needs
+          both.</li>
+        <li>Add the extension: <a href="install.html#firefox">in Firefox</a> from a link on this site, <a href="install.html#edge-chrome">in
+          Edge and Chrome</a> from the folder Browser setup shows.</li>
         <li>Refresh YouTube and turn on the switch next to the gear.</li>
       </ol>
 
       <h2 id="needs">What it needs</h2>
       <ul>
         <li>Windows 10 or 11 (x64), and Edge, Chrome or Firefox 140 or later.</li>
-        <li>yt-dlp, a separate open-source program. The player downloads it when you ask, and only uses the download
-          when it matches the checksums yt-dlp signs.</li>
+        <li>yt-dlp and Deno, two separate open-source programs. The player downloads them when you ask, and only uses
+          a download that matches its checksum.</li>
         <li>For other sites: Edge or Chrome with WebGPU, and an SDR video that is not protected.</li>
       </ul>
 
@@ -122,18 +123,19 @@
         <li><a href="hdr.html">HDR films on an SDR screen or an HDR TV</a></li>
         <li><a href="judder.html">Judder and the refresh rate</a></li>
         <li><a href="artifacts.html">Blocky or noisy video</a></li>
-        <li>Install guide: <a href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide/install.md#add-the-browser-extension">Add the browser extension</a></li>
+        <li><a href="install.html">Install and first steps</a></li>
         <li>The user guide: <a href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide.md#videos-from-the-browser">Videos from the browser</a> and <a href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide.md#picture-processing-on-other-sites">Picture processing on other sites</a></li>
       </ul>
 
       <aside class="get">
-        <a class="download" href="https://github.com/luxacris/luxacris/releases/latest">
+        <a class="download" href="https://github.com/luxacris/luxacris/releases/download/v1.2.0/LuxAcris-Setup-1.2.0-x64.exe">
           <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <path d="M11 3h2v10.2l4.3-4.3 1.4 1.4L12 17l-6.7-6.7 1.4-1.4 4.3 4.3V3ZM3 15h2v4h14v-4h2v6H3z"/>
           </svg>
-          Download from GitHub
+          Download
         </a>
         <small>Free and open source · Windows 10 and 11, 64-bit (x64)</small>
+        <a class="on" href="install.html">Install and first steps</a>
       </aside>
     </article>
   </main>

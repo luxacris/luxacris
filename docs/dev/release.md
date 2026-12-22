@@ -20,7 +20,11 @@ record says which it was (`release.json`, `signed`).
    heading `## <v> (unreleased)` becomes `## <v> (YYYY-MM-DD)`, the date of the release. The build takes
    only that form, with a real date; it refuses any other (`(unreleased)`, a bare heading, another
    wording), except for a trial build (`--draft`, whose notes begin by saying it is not for publishing,
-   and that the entry is not dated yet when it is not). Commit.
+   and that the entry is not dated yet when it is not). The dated entry also moves the downloads to `<v>`'s
+   files, in README.md and in `site/`: every page's links, the front page's `softwareVersion` and `fileSize`, the
+   version and size it and the install page show (a trial build's, to the nearest 10 MB), `llms.txt`, the
+   sitemap's dates (`tests/test_site.py` fails until they agree). Where a newly signed Firefox add-on ships with
+   `<v>`, the site's links to the add-on name it too (the website's run compares them with the update file). Commit.
 2. **Clean checkout.** Build from a checkout at that commit with nothing changed and nothing untracked:
    the build stops otherwise. It also needs what [INSTALLER.md: Build](../../INSTALLER.md#build) lists:
    Inno Setup 6.7.3 (by default `.tools\inno\ISCC.exe`, else `--iscc`), PyInstaller 6.22.3, the player's
